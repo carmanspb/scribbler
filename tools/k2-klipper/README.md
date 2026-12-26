@@ -53,3 +53,46 @@ model with a simulated version string. This does not qualify a motor revision,
 physical filament transport, cutter calibration, bed skew, real sensor accuracy,
 mechanical clearance or thermal safety. The test covers one reference Plus
 configuration, without a Linux guest, Moonraker or a touchscreen.
+
+## Check a conventional CFS application directly
+
+Use `cfs_firmware.py` independently of `run.py` to verify a G30 or G32
+application's normal idle reply to command `0x0a`. Supply the original files
+from `usr/share/klipper/fw/cfs/` in an authorized local firmware extraction.
+Keep their original filenames. For example, run the following from the
+Scribbler root on Linux with Python 3.10 or newer.
+
+```sh
+python3 tools/k2-klipper/cfs_firmware.py --qemu /path/to/qemu-system-arm \
+    /path/to/cfs/cfs0_050_G30-cfs0_000_150.bin \
+    /path/to/cfs/cfs0_050_G32-cfs0_000_153.bin
+```
+
+Each application runs in a fresh `creality-unit,board=cfs` process with
+[Scribbler's loader](../../firmware/unit-boot/README.md), an empty virtual
+box and a private Unix socket. The probe discovers the application, assigns
+an address, checks the version and serial number, and validates frame lengths,
+commands, addresses, status and CRC. There is no behavioral fallback.
+
+The probe prints one JSON record per input, including the image digest and
+measured payload on successful communication. A failed exchange or a length
+other than six returns a nonzero exit code. Use `--expect-bytes 4` to run an
+older control separately. The option only changes the verdict.
+
+| Application | Normal idle payload in sampled images |
+| --- | --- |
+| G30 and G32 122 | 4 bytes |
+| G30 and G32 142 | 6 bytes |
+| G30 150 and G32 153 | 6 bytes |
+
+The two 142 images had identical contents, as did the two 122 images.
+These samples do not establish the first six-byte release. Slot events
+can have a different status and payload length. The probe excludes these
+events and does not test a print or physical filament handling.
+
+For a printer that supports direct CFS execution in the Scribbler launcher,
+use `cfs=on` and `cfs_emulation=firmware`. Check that the box status shows
+`"kind": "firmware"`. When checking a tool change, verify the filament
+switch sequence at the head. Preloading alone can change the reported slot.
+
+Run `python3 tools/k2-klipper/test_cfs_firmware.py` for offline protocol tests.
