@@ -1,0 +1,137 @@
+{
+  "name": "Creality printer, from F008_CR0CN240319C13/printer.cfg",
+  "kinematics": "corexy",
+  "corexy": true,
+  "mcus": [
+    {
+      "name": "mcu",
+      "family": "gd32f303",
+      "serial": "/dev/ttyS2",
+      "firmware": "mcu0_140_G32-mcu0_022_000.bin"
+    },
+    {
+      "name": "nozzle",
+      "family": "gd32f303",
+      "serial": "/dev/ttyS3",
+      "firmware": "noz0_130_G30-noz0_021_000.bin"
+    }
+  ],
+  "axes": [
+    {
+      "step": "0:PB8",
+      "dir": "0:PB7",
+      "stop": "0:PB11",
+      "dir_low_is_up": true,
+      "steps_per_mm": 80.0,
+      "driver": -1,
+      "stop_at": 352.5,
+      "stop_high": true,
+      "stop_above": true
+    },
+    {
+      "step": "0:PB10",
+      "dir": "0:PB9",
+      "stop": "0:PB12",
+      "dir_low_is_up": false,
+      "steps_per_mm": 80.0,
+      "driver": -1,
+      "stop_at": -6.2,
+      "stop_high": true,
+      "stop_above": false
+    },
+    {
+      "step": "0:PB6",
+      "dir": "0:PB5",
+      "stop": null,
+      "dir_low_is_up": false,
+      "steps_per_mm": 400.0,
+      "driver": -1,
+      "stop_at": 0
+    },
+    {
+      "step": "1:PB5",
+      "dir": "1:PB4",
+      "stop": null,
+      "dir_low_is_up": true,
+      "steps_per_mm": 463.76811594202894,
+      "driver": -1,
+      "stop_at": 0
+    }
+  ],
+  "drivers": [],
+  "travel": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ]
+  ],
+  "sensorless": false,
+  "bed_size": [
+    350.0,
+    350.0
+  ],
+  "start": [
+    175.0,
+    175.0,
+    20
+  ],
+  "hotend": {
+    "pin": "1:PB8",
+    "adc_mcu": 1,
+    "adc_channel": 0
+  },
+  "bed": {
+    "pin": "0:PC8",
+    "adc_mcu": 0,
+    "adc_channel": 14
+  },
+  "thermistors": [],
+  "chamber": {
+    "mcu": 0,
+    "channel": 15
+  },
+  "gauges": [
+    {
+      "clock": "1:PB13",
+      "data": "1:PB14",
+      "cs1237": true,
+      "x": 0.0,
+      "y": 0.0
+    }
+  ],
+  "leds": [],
+  "held_low": {
+    "0": "1:PA11"
+  },
+  "fans": [
+    {
+      "drive0": "1:PB7",
+      "drive1": null,
+      "tach": "1:PA12"
+    },
+    {
+      "drive0": "0:PB2",
+      "drive1": null,
+      "tach": "0:PC6"
+    },
+    {
+      "drive0": "1:PB6",
+      "drive1": null,
+      "tach": "1:PC13"
+    }
+  ],
+  "z_limits": {
+    "0": "0:PA15",
+    "1": "0:PA8",
+    "high": false,
+    "at": 350
+  },
+  "wire": {
+    "0": "0:PC7",
+    "1": "1:PA15"
+  }
+}
