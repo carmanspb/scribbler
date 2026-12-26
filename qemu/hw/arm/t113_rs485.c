@@ -417,7 +417,13 @@ static int rs485_drive_answer(Rs485Boards *b, uint8_t addr, uint8_t cmd, const u
     const uint8_t uuid[8] = { 'M', 'O', 'T', 0, 0, 0, 0, addr };
     const uint8_t *reply = zero;
     int n = 1;
-    Rs485Drive *drive = rs485_drive(b, addr);
+    Rs485Drive *drive;
+
+    /* Only a single drive can answer a broadcast address query unambiguously. */
+    if (addr == 0xff && cmd == 0x0e && b->ndrive == 1) {
+        addr = b->drive[0].addr;
+    }
+    drive = rs485_drive(b, addr);
 
     if (!drive || !len) {
         return 0;
@@ -3023,6 +3029,17 @@ int main(void)
         printf("FAILED: \"save\" was not noted\n");
         failed++;
     }
+    /* The nozzle MCU asks the only drive on its second serial port for its address. */
+    memset(&boards, 0, sizeof(boards));
+    check("drive discovery: empty bus", "f7ff04000e0280", "");
+    rs485_describe(&boards, "drive 82");
+    check("drive discovery: answer from the drive's own address", "f7ff04000e0280", "f78204000e8209");
+    check("drive discovery: wrong CRC", "f7ff04000e0281", "");
+    check("drive discovery: no broadcast stall mode change", "f7ff040011011d", "");
+    rs485_describe(&boards, "drive 81");
+    check("drive discovery: no single answer on a shared bus", "f7ff04000e0280", "");
+    check("drive discovery: direct reads still work", "f78204000e0280", "f78204000e8209");
+
     /* boards from a description, as the machine's rs485-boards=FILE gives them */
     {
         static const char *const lines[] = {
