@@ -2685,15 +2685,44 @@ static uint64_t periph_read(void *opaque, hwaddr addr, unsigned size)
     case EXTI:
         return reg < 0x18 ? s->exti[reg / 4] : 0;
     case GPIOA ... GPIOA + 0x400 * (GD32_NPORT - 1):
+        if (s->family == GD32_F502) {
+            unsigned n = (page - GPIOA) / 0x400;
+
+            if (n >= s->nport) {
+                return 0;
+            }
+            if (reg == 0x08) {
+                return s->f502_speed[n];
+            }
+            if (reg == 0x20 || reg == 0x24) {
+                return s->f502_af[n][(reg - 0x20) / 4];
+            }
+            return gd32_gpio_e230_read(s, n, reg);
+        }
         return gpio_read(s, (page - GPIOA) / 0x400, reg);
     case ADC0:
+        if (s->family == GD32_F502 && reg / 4 == ADC_RDATA) {
+            s->adc[ADC_STAT] &= ~(1 << 1);  /* reading RDATA clears EORC (21.7.1) */
+        }
         return reg < 0x100 ? s->adc[reg / 4] : 0;
     case RCU:
+        if (s->family == GD32_F502) {
+            if (reg == 0xc0) {
+                return s->f502_addctl | ((s->f502_addctl & (1 << 16)) << 1);
+            }
+            if (reg == 0x44) {
+                return s->f502_ckfmcfg1;
+            }
+        }
         if (reg >= 0x40) {
             return 0;
         }
         v = s->rcu[reg / 4];
         if (reg == 0x00) {                      /* each oscillator and PLL is stable when enabled */
+            if (s->family == GD32_F502) {
+                /* RCU_CTL has PLL0 and PLL1, but no PLL2 on GD32F50x. */
+                v &= 0x0fffffff;
+            }
             v = (v & ~0x2a020002) | ((v & 0x15010001) << 1);
         } else if (reg == 0x04) {               /* the system clock is the one chosen */
             v = (v & ~0xc) | ((v & 3) << 2);
@@ -2764,14 +2793,40 @@ static void periph_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         }
         return;
     case GPIOA ... GPIOA + 0x400 * (GD32_NPORT - 1):
+        if (s->family == GD32_F502) {
+            unsigned n = (page - GPIOA) / 0x400;
+
+            if (n >= s->nport) {
+                return;
+            }
+            /* Keep speed and AF selection for readback. This model connects
+             * the UART directly and has no electrical slew-rate model. */
+            if (reg == 0x08) {
+                s->f502_speed[n] = val;
+            } else if (reg == 0x20 || reg == 0x24) {
+                s->f502_af[n][(reg - 0x20) / 4] = val;
+            } else if (reg <= 0x28) {
+                gd32_gpio_e230_write(s, n, reg, val);
+            }
+            return;
+        }
         gpio_write(s, (page - GPIOA) / 0x400, reg, val);
         return;
     case ADC0:
-        if (reg < 0x100) {
+        if (s->family == GD32_F502 && reg / 4 == ADC_STAT) {
+            s->adc[ADC_STAT] &= val;        /* software can only clear status bits */
+        } else if (reg < 0x100) {
             adc_write(s, reg, val);
         }
         return;
     case RCU:
+        if (s->family == GD32_F502) {
+            if (reg == 0xc0) {
+                s->f502_addctl = 0x80000000 | (val & 0x007dffff);
+            } else if (reg == 0x44) {
+                s->f502_ckfmcfg1 = val & 0x03ffffff;
+            }
+        }
         if (reg < 0x40) {
             s->rcu[reg / 4] = val;
             if (s->whole) {
@@ -3599,9 +3654,22 @@ void gd32_reset(GD32State *s)
         s->port[n].ctl = 0x4444444444444444ull; /* every pin a floating input */
         s->port[n].mode = s->port[n].pud = s->port[n].omode = 0;
         s->port[n].e230 = s->family != GD32_F303 && s->family != GD32_N32G455;
+        if (s->family == GD32_F502) {
+            /* GD32F50x User Manual 11.4: analog inputs except the debug pins. */
+            s->f502_speed[n] = !n ? 0x0c000000 : n == 1 ? 0xc0 : 0;
+            s->f502_af[n][0] = s->f502_af[n][1] = 0;
+            s->port[n].mode = !n ? 0xabffffff : n == 1 ? 0xfffffe8f : 0xffffffff;
+            s->port[n].pud = !n ? 0x64000000 : n == 1 ? 0x100 : 0;
+        }
         s->port[n].octl = 0;
         s->port[n].swj_told = 0;
         port_changed(s, n);
+    }
+    if (s->family == GD32_F502) {
+        /* RCU_CFG0, RCU_ADDCTL and RCU_CKFMCFG1 (GD32F50x User Manual 9.3). */
+        s->rcu[1] = 0x00100000;
+        s->f502_addctl = 0x80000000;
+        s->f502_ckfmcfg1 = 0;
     }
     if (s->family == GD32_E230 && s->nport) {
         s->port[0].mode = GD32_E230_GPIOA_CTL; /* PA13, PA14: the debug port's (SWDIO, SWCLK), with their pulls */
@@ -3790,6 +3858,7 @@ void gd32_sim_line(GD32State *s, Chardev *line, uint32_t clk)
 
 void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family, Chardev *usart1)
 {
+    bool f502 = family == GD32_F502;
     bool e230 = family == GD32_E230, h737 = family == GD32_H737;
     bool n32 = family == GD32_N32G455 || family == GD32_N32G430;
     bool f4 = family == GD32_STM32F4;       /* (s->f4 made by stm32f4_chip()) */
@@ -3805,10 +3874,10 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
 
     s->family = family;
     s->hz = h737 ? GD32H737_HZ : e230 ? 72000000 : family == GD32_N32G455 ? N32G455_HZ : family == GD32_N32G430 ? N32G430_HZ :
-            f4 ? 16000000 : GD32_HZ;
-    s->nport = h737 ? GD32_PORTS : family == GD32_N32G430 ? 4 : f4 ? 8 : GD32_NPORT;
-    /* the USART's clock: an H737's 150 MHz, an N32's USART1 on half the processor's */
-    s->us_clk = h737 ? GD32H737_HZ / 4 : e230 ? 72000000 : n32 ? s->hz / 2 : f4 ? 16000000 : 60000000;
+            f4 ? 16000000 : f502 ? 200000000 : GD32_HZ;
+    s->nport = h737 ? GD32_PORTS : family == GD32_N32G430 ? 4 : f4 ? 8 : f502 ? 5 : GD32_NPORT;
+    /* USART1 uses half the core rate on N32 and the 200 MHz F502 profile. */
+    s->us_clk = h737 ? GD32H737_HZ / 4 : e230 ? 72000000 : (n32 || f502) ? s->hz / 2 : f4 ? 16000000 : 60000000;
     s->sysclk = clock_new(owner, n_clk);
     clock_set_hz(s->sysclk, s->hz);
 
@@ -3878,10 +3947,11 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     scribbler_lockup_stops = true;
     object_initialize_child(owner, name, &s->armv7m, TYPE_ARMV7M);
     armv7m = DEVICE(&s->armv7m);
-    qdev_prop_set_uint32(armv7m, "num-irq", h737 ? GD32H737_NIRQ : s->at32 ? 96 : n32 ? N32_NIRQ : f4 ? 97 : 68);
+    qdev_prop_set_uint32(armv7m, "num-irq", h737 ? GD32H737_NIRQ : s->at32 ? 96 : n32 ? N32_NIRQ : f4 ? 97 : f502 ? 80 : 68);
     qdev_prop_set_uint8(armv7m, "num-prio-bits", 4);
-    qdev_prop_set_string(armv7m, "cpu-type", h737 ? ARM_CPU_TYPE_NAME("cortex-m7") : ARM_CPU_TYPE_NAME("cortex-m4"));
-    qdev_prop_set_bit(armv7m, "enable-bitband", !h737);     /* a Cortex-M7 has no bit-band areas */
+    qdev_prop_set_string(armv7m, "cpu-type", h737 ? ARM_CPU_TYPE_NAME("cortex-m7") :
+                         f502 ? ARM_CPU_TYPE_NAME("cortex-m33") : ARM_CPU_TYPE_NAME("cortex-m4"));
+    qdev_prop_set_bit(armv7m, "enable-bitband", !h737 && !f502);     /* a Cortex-M7 has no bit-band areas */
     if (h737) {
         /* this chip does not start at address 0, where its fast RAM is, but in its flash (its option bytes say where) */
         qdev_prop_set_uint32(armv7m, "init-svtor", FLASH_BASE);
@@ -3897,7 +3967,8 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
 
     /* our SysTick over QEMU's, and the cycle counter where QEMU has nothing */
     s->st_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, systick_expired, s);
-    s->st_irq = qdev_get_gpio_in_named(DEVICE(&s->armv7m.nvic), "systick-trigger", 0);
+    /* QEMU starts the M33 in Secure state. Pend its matching SysTick exception. */
+    s->st_irq = qdev_get_gpio_in_named(DEVICE(&s->armv7m.nvic), "systick-trigger", f502 ? M_REG_S : M_REG_NS);
     memory_region_init_io(&s->io_systick, owner, &systick_ops, s, n_st, 0x10);
     memory_region_add_subregion_overlap(&s->armv7m.container, 0xe000e010, &s->io_systick, 10);
     memory_region_init_io(&s->io_dwt, owner, &dwt_ops, s, n_dwt, 0x1000);

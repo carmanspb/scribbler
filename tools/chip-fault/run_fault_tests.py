@@ -62,6 +62,9 @@ Tests (all by default):
                starts on (30769 baud, as it once was); for 250000, 288.  One of Creality's F303s:
                60 MHz / 260 = 230769 baud, the processor at 120 MHz, as before.  A few seconds
 
+  m  gd32f502  A Cortex-M33 application at 0x08003000 checks GPIO A-E, RCU,
+               ADC status and USART1 without any printer or vendor firmware.
+
 No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
 it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
 lines on TCP connections to 127.0.0.1 that QEMU makes to this script (Linux, macOS, Windows
@@ -1106,18 +1109,17 @@ def t_fast_restart(qemu, tmp, c):
 F4_W, F4_SEND, F4_WAIT, F4_WAITCLR = 1, 2, 3, 4
 
 
-def img_f4_script(script):
+def img_f4_script(script, base=0x08000000, usart=0x40011000):
     """(k): a program that runs `script` (op, address, value): 1 writes the value, 2 sends the word
     read there on USART1 (4 bytes, least significant first), 3 waits until all bits of the value
     are set there, 4 until none is; then b ."""
-    base = 0x08000000
     m = Img(base, 0x800)
     m.word(0x00, 0x20010000)
     m.word(0x04, base + 0x101)
     for v in range(2, 16):
         m.word(4 * v, base + 0x1f1)
     o = m.ldr_lit(0x100, 4, 0x1e0)          # ldr r4, =script
-    o = m.ldr_lit(o, 5, 0x1e4)              # ldr r5, =0x40011000 (USART1)
+    o = m.ldr_lit(o, 5, 0x1e4)              # ldr r5, =USART1
     loop = o
     o = m.code(o, 0xcc07)                   # ldmia r4!, {r0, r1, r2}
     o = m.code(o, 0x2801)                   # cmp r0, #1
@@ -1157,7 +1159,7 @@ def img_f4_script(script):
         m.code(at, b_cond(0x0, at, to))     # beq
     m.code(0x1f0, B_SELF)
     m.word(0x1e0, base + 0x200)
-    m.word(0x1e4, 0x40011000)
+    m.word(0x1e4, usart)
     for i, (op, addr, val) in enumerate(script + [(0, 0, 0)]):
         m.word(0x200 + 12 * i, op)
         m.word(0x204 + 12 * i, addr)
@@ -1281,10 +1283,72 @@ def t_sim_line(qemu, tmp, c):
         e.close()
 
 
+def t_gd32f502(qemu, tmp, c):
+    # GD32F50x User Manual Rev 1.4, chapters 9 and 11. Read back through
+    # USART1. A fallback to an F303 fails both the CPU ID and GPIO checks.
+    desc = {'name': 'gd32f502', 'kinematics': 'corexy', 'mcus': [{'name': 'mcu', 'family': 'gd32f502'}]}
+    usart, gpio, rcu = 0x40004400, 0x40010800, 0x40021000
+    script = [
+        (F4_W, rcu + 0x1c, 1 << 17),     # USART1EN
+        (F4_W, rcu + 0x18, 0x27d),      # AFIO, GPIOA-E, ADC0
+        (F4_W, usart + 8, 434),
+        (F4_W, usart + 12, 0x2008),
+        (F4_SEND, 0xe000ed00, 0),       # CPUID
+        (F4_SEND, gpio, 0),
+        (F4_SEND, gpio + 0x400, 0),
+        (F4_SEND, gpio + 0x1000, 0),
+        (F4_W, gpio, 0xabfffffd),       # PA0 push-pull output
+        (F4_W, gpio + 0x18, 1),         # BOP
+        (F4_SEND, gpio + 0x14, 0),
+        (F4_W, gpio + 0x28, 1),         # BC
+        (F4_SEND, gpio + 0x14, 0),
+        (F4_W, gpio + 0x2c, 1),         # No toggle register
+        (F4_SEND, gpio + 0x14, 0),
+        (F4_W, gpio + 0x1400, 1234),    # No port F
+        (F4_SEND, gpio + 0x1400, 0),
+        (F4_W, rcu + 0xc0, 1 << 17),    # Cannot force IRC48MSTB high
+        (F4_SEND, rcu + 0xc0, 0),
+        (F4_W, rcu + 0xc0, 1 << 16),
+        (F4_SEND, rcu + 0xc0, 0),
+        (F4_W, 0x40012408, 0x400001),   # ADC0 software start
+        (F4_SEND, 0x40012400, 0),
+        (F4_SEND, 0x4001244c, 0),        # Reading ADC_RDATA clears EORC
+        (F4_W, 0x40012400, 0xffffffff),  # Writing one cannot raise it again
+        (F4_SEND, 0x40012400, 0),
+        (F4_SEND, gpio + 8, 0),
+        (F4_W, gpio + 0x20, 0x7700),
+        (F4_SEND, gpio + 0x20, 0),
+    ]
+    e = Emu(qemu, tmp, desc, img_f4_script(script, 0x08003000, usart), machine_extra=',line-rate=on')
+    try:
+        got = e.recv(60)
+        c.eq('bytes sent', len(got), 60)
+        if len(got) == 60:
+            words = struct.unpack('<15I', got)
+            c.eq('Cortex-M33 part number', words[0] >> 4 & 0xfff, 0xd21)
+            c.eq('GPIO reset', words[1:4], (0xabffffff, 0xfffffe8f, 0xffffffff))
+            c.eq('GPIO set, clear and reserved addresses', words[4:8], (1, 0, 0, 0))
+            c.eq('RCU oscillator disabled and enabled', words[8:10], (0x80000000, 0x80030000))
+            c.eq('ADC end of conversion', words[10] & 2, 2)
+            c.eq('ADC flag cleared', words[12] & 2, 0)
+            c.eq('GPIO speed and AF', words[13:], (0x0c000000, 0x7700))
+        c.eq('core frequency', e.ctl()['hz'], '200000000')
+        c.eq('baud from APB1', e.ctl()['baud'], str(round(100000000 / 434)))
+    finally:
+        e.close()
+    # Neither a simulated chip nor the F303 loader can verify direct execution.
+    for option in ('bootloader=on', 'sim=missing.bin'):
+        result = subprocess.run([qemu, '-display', 'none', '-nodefaults', '-M',
+                                 'printer-boards,desc=' + os.path.join(tmp, 'desc.json') + ',' + option,
+                                 '-kernel', os.path.join(tmp, 'emu-fw.bin')], capture_output=True, timeout=5)
+        c.true('reject ' + option, result.returncode != 0 and b'gd32f502 requires' in result.stderr,
+               result.stderr)
+
+
 TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
          ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark),
          ('h', 'creality', t_creality), ('i', 'creality-sim', t_creality_sim), ('j', 'fast-restart', t_fast_restart),
-         ('k', 'stm32f4', t_stm32f4), ('l', 'sim-line', t_sim_line)]
+         ('k', 'stm32f4', t_stm32f4), ('l', 'sim-line', t_sim_line), ('m', 'gd32f502', t_gd32f502)]
 
 
 def main(argv):

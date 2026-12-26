@@ -12535,6 +12535,7 @@ static char *boards_get_description(Object *obj, Error **errp)
                                d->rp2040[i] ? "rp2040" :
                                d->at32[i] == AT32_F403A ? "at32f403a" : d->at32[i] == AT32_F415 ? "at32f415" :
                                d->stm32[i] ? (gen_family_name(i) ?: "stm32f103") : gen_family_name(i) ? gen_family_name(i) : d->family[i] == GD32_E230 ? "gd32e230" : d->family[i] == GD32_H737 ? "gd32h737" :
+                               d->family[i] == GD32_F502 ? "gd32f502" :
                                d->family[i] == GD32_N32G455 ? "n32g455" : d->family[i] == GD32_N32G430 ? "n32g430" : "gd32f303");
     }
     g_string_append_printf(o, "], \"corexy\": %s, \"sensorless\": %s, \"travel\": [[%g, %g], [%g, %g]], \"start\": [%g, %g, %g], ",
@@ -12773,7 +12774,8 @@ static int desc_pin(const QDict *o, const char *key)
     }
     /* an H737 has ports to K; its port J is where the K3's firmware has the motors it drives itself */
     if (sscanf(v, "%d:P%c%d", &mcu, &port, &n) != 3 || mcu < 0 || mcu >= NMCU || port < 'A' ||
-        port > (desc_reading && desc_reading->family[mcu] == GD32_H737 ? 'K' : desc_reading && desc_reading->f4[mcu] ? 'H' : 'G') ||
+        port > (desc_reading && desc_reading->family[mcu] == GD32_H737 ? 'K' : desc_reading && desc_reading->family[mcu] == GD32_F502 ? 'E' :
+                desc_reading && desc_reading->f4[mcu] ? 'H' : 'G') ||
         n < 0 || n > 15) {
         error_report("desc: \"%s\" is not a pin (\"<chip>:P<port><number>\")", v);
         exit(1);
@@ -12977,6 +12979,7 @@ static const BoardDesc *desc_load(const char *path)
                 d->app_at[d->nmcu] = desc_num(sub, "app_at", STM32F4_APP_DEFAULT);
                 d->family[d->nmcu++] = !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32e230") ? GD32_E230 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32h737") ? GD32_H737 :
+                                       !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32f502") ? GD32_F502 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "n32g455") ? GD32_N32G455 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "n32g430") ? GD32_N32G430 : GD32_F303;
             }
@@ -13911,6 +13914,11 @@ static void boards_init(MachineState *machine)
     s->d = d;
     if (s->chip < 0 || s->chip >= d->nmcu) {
         error_report("chip: this printer has chips 0 to %d", d->nmcu - 1);
+        exit(1);
+    }
+    if (d->family[s->chip] == GD32_F502 &&
+        (s->bootloader || s->sim_fw || !machine->kernel_filename)) {
+        error_report("gd32f502 requires a direct application image (-kernel), without bootloader=on or sim=");
         exit(1);
     }
     s->w = &s->own_world;
