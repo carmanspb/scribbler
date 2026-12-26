@@ -201,6 +201,9 @@ Be patient: on a busy computer the Plus 4 needs about two minutes to get this fa
 
 ## 4. The chips and their firmware
 
+For applications reporting `MCU=gd32f502`, see [running a GD32F502 application](gd32f502.md)
+for the direct QEMU command and an independent register test.
+
 For each `[mcu]` section of `printer.cfg` you need four facts: what chip it is, how fast its
 clock is, which serial line it uses, and at what speed. All four are in the firmware itself,
 because every Klipper program carries a dictionary that describes it.
