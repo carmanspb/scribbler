@@ -14,6 +14,11 @@ LEGACY = 'f70107000a192200009a'
 
 
 class Protocol(unittest.TestCase):
+    def test_stock_requests(self):
+        self.assertEqual(cfs.request(254, 161, b'\xfe\xfe').hex(), 'f7fe0500a1fefef8')
+        self.assertEqual(cfs.request(1, 0x14).hex(), 'f70103ff1406')
+        self.assertEqual(cfs.request(1, 0x0a).hex(), 'f70103ff0a5c')
+
     def replay(self, frames):
         client, server = socket.socketpair()
         self.addCleanup(client.close)

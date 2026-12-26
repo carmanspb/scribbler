@@ -27,7 +27,9 @@ def crc8(data):
 
 
 def request(address, cmd, payload=b''):
-    body = bytes([len(payload) + 3, 0, cmd]) + payload
+    # Stock discovery and assignment use 00, application queries use ff.
+    flag = 0xff if cmd in (0x14, 0x0a) else 0
+    body = bytes([len(payload) + 3, flag, cmd]) + payload
     return bytes([0xf7, address]) + body + bytes([crc8(body)])
 
 
