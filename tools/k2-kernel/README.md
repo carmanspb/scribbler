@@ -27,3 +27,18 @@ paths. They do not identify panels over a real bus or validate the pixels, touch
 events, bootloader, power sequencing, second CPU, Wi-Fi, storage or userspace.
 The absence of storage and the Goodix configuration file can produce expected
 warnings. Use stock boot and physical tests separately.
+
+## Optional device enumeration
+
+Add `--devices bulk` or `--devices iso` to each run, with a fresh log directory.
+These cases require ttyS2, ttyS3 and ttyS5 at their expected MMIO addresses.
+They attach two synthetic UVC devices with the same USB identity. The chamber
+device advertises H.264 on the direct port of 4101000.usb. The other device is
+on port 1.2 through a high-speed hub on 4200000.usb. The probe matches UVC
+binding messages to the bus numbers Linux assigned to those controllers.
+
+Pro cases also attach Scribbler's AIC8800DC and require an SDIO card to
+enumerate. Plus cases leave the radio absent until a matching model exists.
+The camera endpoints are enumerated without starting a video stream. This
+does not measure frame delivery or interrupts, identify the SDIO chip from
+Linux, load external Wi-Fi modules, or communicate with MCUs.
