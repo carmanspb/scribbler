@@ -1,0 +1,16 @@
+; Scribbler only. Virtual two-slot change test.
+; filament used [mm] = 100,100
+; filament_type = PLA;PLA
+; nozzle_temperature = 210,210
+START_PRINT BED_TEMP=50 EXTRUDER_TEMP=210 FILAMENT_SOURCE=CFS
+G90
+M83
+T0
+G1 X180 Y180 E1 F1200
+M400
+T1
+G1 X175 Y175 E1 F1200
+M400
+PAUSE
+G1 X185 Y185 Z12 E1 F1200
+M400
