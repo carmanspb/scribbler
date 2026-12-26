@@ -1,0 +1,93 @@
+"""Probe K2 Unlocked's shared zImage and appended device trees on Scribbler."""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+
+PLUS = ('gc9503cv_ue_480_800',) + tuple(
+    f'st7701_9bit_spi_{suffix}_480_800' for suffix in ('dc', 'tjc', 'tjc_lc', 'tjc_lc6'))
+PRO = ('st7701_9bit_mipi_tjc_480_800', 'nv3049_mipi_tjc39_480_800')
+
+
+def payload(image):
+    if len(image) < 48 or image[:8] != b'ANDROID!':
+        raise ValueError('expected an Android boot image')
+    size, = struct.unpack_from('<I', image, 8)
+    page, = struct.unpack_from('<I', image, 36)
+    data = image[page:page + size]
+    if (page != 2048 or len(data) != size or size > 0x4000000
+            or data[36:40] != bytes.fromhex('18286f01')):
+        raise ValueError('expected a complete K2 ARM zImage with 2048-byte boot pages')
+    return data
+
+
+def handoff(panel):
+    cmd = ('console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 loglevel=8 '
+           'maxcpus=1 root=/dev/mmcblk0p8 rootwait lcm_id=' + panel)
+    dts = '/dts-v1/; / { chosen { bootargs = "' + cmd + '"; }; };'
+    return subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb'], input=dts.encode(),
+                          stdout=subprocess.PIPE, check=True).stdout
+
+
+def errors(log, panel):
+    model = 'Pro' if panel in PRO else 'Plus'
+    required = [f'Machine model: Creality K2 {model}', 'input: Goodix Capacitive TouchScreen',
+                'fb0: sun4i-drmdrmfb', 'Waiting for root device /dev/mmcblk0p8',
+                '4101000.usb: EHCI Host Controller', '4200000.usb: EHCI Host Controller']
+    failures = [item for item in required if item not in log]
+    if set(re.findall(r'k2-panel-enabled=(\S+)', log)) != {panel}:
+        failures.append('panel enable')
+    return failures + [item for item in ('Kernel panic', 'Oops:', 'Internal error:', 'BUG:') if item in log]
+
+
+def probe(qemu, root, panel, timeout):
+    (root / 'args').write_bytes(handoff(panel))
+    bus = 'dsi' if panel in PRO else 'rgb'
+    machine = f'creality-t113,screen=480x800,panel={bus},wifi=none,backlight=5:PF0:low'
+    command = [qemu, '-M', machine, '-nodefaults', '-display', 'none', '-serial', 'stdio',
+               '-nic', 'none', '-no-reboot']
+    for entry in ('z,addr=0x44000000', 'args,addr=0x40000100', 'stub,addr=0x4b000000,cpu-num=0'):
+        command.extend(['-device', 'loader,file=' + entry + ',force-raw=on'])
+    try:
+        result = subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        log = (exc.stdout or b'').decode(errors='replace')
+        return log, errors(log, panel)
+    return result.stdout.decode(errors='replace'), [f'unexpected emulator exit {result.returncode}']
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('qemu', type=Path)
+    parser.add_argument('image', type=Path)
+    parser.add_argument('logs', type=Path)
+    parser.add_argument('--panel', choices=PLUS + PRO, action='append')
+    parser.add_argument('--seconds', type=int, default=12)
+    args = parser.parse_args()
+    image = args.image.read_bytes()
+    kernel = payload(image)
+    args.logs.mkdir(parents=True, exist_ok=False)
+    digest = hashlib.sha256(image).hexdigest()
+    (args.logs / 'image.sha256').write_text(digest + '\n')
+    failed = False
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / 'z').write_bytes(kernel)
+        subprocess.run(['arm-linux-gnueabihf-as', Path(__file__).with_name('entry.S').resolve(),
+                        '-o', 'entry.o'], cwd=root, check=True)
+        subprocess.run(['arm-linux-gnueabihf-objcopy', '-O', 'binary', 'entry.o', 'stub'],
+                       cwd=root, check=True)
+        for panel in args.panel or PLUS + PRO:
+            log, failures = probe(args.qemu.resolve(), root, panel, args.seconds)
+            (args.logs / (panel + '.log')).write_text(log)
+            print(panel, 'FAIL ' + ', '.join(failures) if failures else 'PASS', flush=True)
+            failed |= bool(failures)
+    return int(failed)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
