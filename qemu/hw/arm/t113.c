@@ -188,6 +188,7 @@ struct T113State {
                                          * machine; the file that keeps how they were left */
     bool storage_nand;                  /* it starts from a SPI-NAND chip (and has an SD card), not from an eMMC */
     bool no_wifi;                       /* no Wi-Fi chip that is modelled here on the second SD controller */
+    uint32_t wifi_identity; /* optional SDIO enumeration fixture */
     bool wifi_rtl8189fs;                /* a Realtek RTL8189FS there instead of the AIC8800DC */
     uint32_t touch_twi;                 /* which I2C bus the touch chip is on */
     uint32_t touch_pin;                 /* ... and which pin its interrupt line (port * 32 + pin) */
@@ -1026,7 +1027,7 @@ static const MemoryRegionOps t113_pio_ops = {
  * finger.  The driver reads the status when the line pulses and writes 0 to it; while a
  * finger is down the chip reports about a hundred times a second, and once more when it lifts.
  */
-void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq);
+void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity);
 void rtl8189fs_init(BusState *sdbus, qemu_irq sdio_irq, const char *nic_alias);
 Chardev *t113_rs485_new(const char *boards_file, bool hi_boards, const char *store);
 void t113_rs485_cfs(Chardev *chr, const char *boxes_file, const char *link_file, const char *store_file);
@@ -2482,7 +2483,8 @@ static void t113_init(MachineState *machine)
         if (s->wifi_rtl8189fs) {
             rtl8189fs_init(qdev_get_child_bus(mmc, "sd-bus"), qdev_get_gpio_in_named(mmc, "sdio-irq", 0), "t113-wifi");
         } else if (!s->no_wifi) {
-            t113_wifi_init(qdev_get_child_bus(mmc, "sd-bus"), qdev_get_gpio_in_named(mmc, "sdio-irq", 0));
+            t113_wifi_init(qdev_get_child_bus(mmc, "sd-bus"),
+                           qdev_get_gpio_in_named(mmc, "sdio-irq", 0), s->wifi_identity);
         }
     }
 
@@ -2838,19 +2840,42 @@ static void t113_set_storage(Object *obj, const char *value, Error **errp)
     T113_MACHINE(obj)->storage_nand = !strcmp(value, "nand");
 }
 
+/* Alternate CIS identities are for enumeration only, without a radio protocol. */
+static const struct {
+    const char *name;
+    uint32_t id;
+} wifi_fixtures[] = {
+    { "aic8800d80-cis", 0xc8a10082 },
+    { "ap6256-cis", 0x02d0a9bf },
+    { "ap6212a-cis", 0x02d0a9a6 },
+};
+
 static char *t113_get_wifi(Object *obj, Error **errp)
 {
     T113State *s = T113_MACHINE(obj);
 
+    for (size_t i = 0; i < ARRAY_SIZE(wifi_fixtures); i++) {
+        if (s->wifi_identity == wifi_fixtures[i].id) {
+            return g_strdup(wifi_fixtures[i].name);
+        }
+    }
     return g_strdup(s->wifi_rtl8189fs ? "rtl8189fs" : s->no_wifi ? "none" : "aic8800dc");
 }
 
 static void t113_set_wifi(Object *obj, const char *value, Error **errp)
 {
-    if (strcmp(value, "aic8800dc") && strcmp(value, "rtl8189fs") && strcmp(value, "none")) {
-        error_setg(errp, "wifi: aic8800dc, rtl8189fs or none");
+    uint32_t identity = 0;
+
+    for (size_t i = 0; i < ARRAY_SIZE(wifi_fixtures); i++) {
+        if (!strcmp(value, wifi_fixtures[i].name)) {
+            identity = wifi_fixtures[i].id;
+        }
+    }
+    if (!identity && strcmp(value, "aic8800dc") && strcmp(value, "rtl8189fs") && strcmp(value, "none")) {
+        error_setg(errp, "wifi: aic8800dc, rtl8189fs, aic8800d80-cis, ap6256-cis, ap6212a-cis or none");
         return;
     }
+    T113_MACHINE(obj)->wifi_identity = identity;
     T113_MACHINE(obj)->no_wifi = !strcmp(value, "none");
     T113_MACHINE(obj)->wifi_rtl8189fs = !strcmp(value, "rtl8189fs");
 }

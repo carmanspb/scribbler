@@ -83,6 +83,7 @@ static const struct { uint32_t addr, value; } chip_words[] = {
 #define RX_HEADER       60
 
 typedef struct T113Wifi {
+    uint32_t identity;
     NICState *nic;
     NICConf conf;
     qemu_irq irq;                   /* the card's interrupt line, to the SD controller */
@@ -717,6 +718,10 @@ static size_t wifi_do_command(SDState *sd, SDRequest *req, uint8_t *resp, size_t
     unsigned func = (req->arg >> 28) & 7, a = (req->arg >> 9) & 0x1ffff;
     uint32_t r;
 
+    /* Never answer vendor traffic with a different chipset's protocol. */
+    if (w->identity && (req->cmd == 53 || (req->cmd == 52 && func))) {
+        return 0;
+    }
     switch (req->cmd) {
     case 5:                                     /* SDIO card, two functions, 3.3 V */
         r = 0x80000000 | 2 << 28 | 0x00ff8000;
@@ -795,7 +800,7 @@ static void wifi_reset(DeviceState *dev)
 {
     T113Wifi *w = the_wifi;
     /* the maker and the card: AIC, 8800DC; the second function's number is not looked at */
-    static const uint8_t manfid[] = { 0x20, 4, 0xa1, 0xc8, 0x8d, 0xc0 };
+    uint8_t manfid[] = { 0x20, 4, 0xa1, 0xc8, 0x8d, 0xc0 };
     static const uint8_t cis0[] = { 0x22, 4, 0x00, 0x00, 0x02, 0x32, 0xff };
     unsigned fn;
 
@@ -808,6 +813,10 @@ static void wifi_reset(DeviceState *dev)
     w->joined = false;
     timer_del(w->join_timer);
     w->link.state = 0;
+    if (w->identity) {
+        stw_le_p(manfid + 2, w->identity >> 16);
+        stw_le_p(manfid + 4, w->identity);
+    }
     w->f0[0x00] = 0x32;                         /* card register layout 2, SDIO 2.0 */
     w->f0[0x08] = 0x02;                         /* can do multi-block transfers */
     w->f0[0x0a] = 0x10;                         /* card information at 0x1000 */
@@ -817,7 +826,8 @@ static void wifi_reset(DeviceState *dev)
     for (fn = 1; fn <= 2; fn++) {
         uint8_t *c = w->f0 + 0x2000 + (fn - 1) * 0x100;
 
-        w->f0[fn * 0x100] = 0x07;               /* a wireless network function */
+        /* Broadcom WLAN and secondary functions use different classes. */
+        w->f0[fn * 0x100] = (w->identity >> 16) == 0x02d0 ? (fn == 1 ? 0 : 2) : 7;
         w->f0[fn * 0x100 + 0x0a] = 0x20 + (fn - 1);     /* its information at 0x2000, 0x2100 */
         memcpy(c, manfid, sizeof(manfid));
         c += sizeof(manfid);
@@ -863,14 +873,15 @@ static const TypeInfo wifi_types[] = {
 
 DEFINE_TYPES(wifi_types)
 
-void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq);
+void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity);
 
-void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq)
+void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity)
 {
     T113Wifi *w = g_new0(T113Wifi, 1);
     NICInfo *nd = qemu_find_nic_info(TYPE_T113_WIFI, true, NULL);
     DeviceState *card;
 
+    w->identity = identity;
     the_wifi = w;
     w->irq = sdio_irq;
     w->debug = scribbler_getenv("WIFI_DEBUG") != NULL;

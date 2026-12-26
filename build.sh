@@ -72,6 +72,16 @@ bring_to_patch() {
 bring_to_patch
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
+# CI needs a headless ARM emulator built from the fork, including its SDIO fixtures.
+if [ "${1:-}" = k2-arm ]; then
+    test "$(git rev-parse HEAD)" = 005c61c0ef6f6ae615283440b4bb7be51b2c6ddd
+    mkdir -p "$WORK/build-arm"; cd "$WORK/build-arm"
+    if [ ! -f build.ninja ]; then
+        "$WORK/qemu/configure" --target-list=arm-softmmu --disable-docs --disable-werror \
+            --disable-guest-agent --disable-tools --disable-gtk --disable-debug-info
+    fi
+    exec ninja -j "${JOBS:-4}" qemu-system-arm
+fi
 mkdir -p "$WORK/build"; cd "$WORK/build"
 if [ ! -f build.ninja ] || ! grep -q riscv64-softmmu config.status; then
     "$WORK/qemu/configure" --target-list=mipsel-softmmu,arm-softmmu,aarch64-softmmu,riscv64-softmmu --disable-docs \
