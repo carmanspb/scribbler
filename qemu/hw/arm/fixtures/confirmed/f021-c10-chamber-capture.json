@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "fixture_id": "f021-c10-chamber-h264-720p15",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2",
+    "factory_model": "F021",
+    "board": "CR0CN200400C10",
+    "hardware_structure": "0",
+    "stock_firmware": "1.1.8.9"
+  },
+  "capabilities": [
+    {
+      "name": "usb.chamber-h264-capture",
+      "peripheral": "STD-8126V1 / 1d6c:0103 rev0200",
+      "route": "4101000.usb/1 direct high-speed",
+      "required_result": "30 clean 1280x720 H.264 frames at 15 fps on physical hardware; continued actual guest synthetic capture coverage",
+      "physical_evidence_kind": "owner-confirmed physical capture"
+    }
+  ],
+  "physical_evidence": {
+    "inventory": "https://github.com/carmanspb/k2-unlocked/issues/309",
+    "positive": "https://github.com/carmanspb/k2-unlocked/issues/309#issuecomment-8167141103",
+    "kernel_versions": ["2.0.0"],
+    "limits": "The public evidence does not include the selected physical endpoint transfer type. It confirms H.264 720p15 and direct chamber route only. The overall compatibility result was inconclusive; display and touch were not verified."
+  },
+  "contract": {
+    "source_provenance": "chamber-capture-evidence.md",
+    "guest_test": "Platform real shared-kernel chamber capture matrix",
+    "receipt_validator": "tools/k2-kernel/chamber-capture-contract.py",
+    "required_candidate_gate": "Platform shared kernel chamber matrix (Base TJC, synthetic bulk)"
+  },
+  "not_qualified_by_this_fixture": [
+    "usb.physical-transfer-type",
+    "usb.physical-interrupt-rate-prediction",
+    "usb.isochronous-camera-compatibility",
+    "usb.nozzle-camera-capture",
+    "display.optical-initialization",
+    "touch.coordinates-and-irq",
+    "printer.installation"
+  ]
+}
