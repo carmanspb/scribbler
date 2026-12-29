@@ -21,6 +21,7 @@ class Hardware(unittest.TestCase):
     def test_false_positives(self):
         panel = check.PLUS[0]
         log = f"""Machine model: Creality K2 Plus
+K2SYS /sys/firmware/devicetree/base/compatible creality,k2plus
 input: Goodix Capacitive TouchScreen
 fb0: sun4i-drmdrmfb
 4101000.usb: EHCI Host Controller
@@ -42,7 +43,7 @@ K2DEV complete
             return hw.assess(text, panel, 'ap6212a-cis', {'fb': (4, 'rfd0_010_G21-rfd0_000_010')},
                              b'K2UART2', b'K2UART3')
         self.assertEqual(evaluate(log), [])
-        for old, new in [('A9A6', 'A9BF'), (':1/modalias', ':2/modalias'), ('4-1.1', '2-1.1'),
+        for old, new in [('creality,k2plus', 'creality,k2pro'), ('A9A6', 'A9BF'), (':1/modalias', ':2/modalias'), ('4-1.1', '2-1.1'),
                          ('000_010', '000_009'), ('K2BUS', 'ignored'), ('eMMC read', 'timeout'),
                          ('complete', 'missing'), ('eth0', 'eth1'), ('ttyS5', 'ttyS1')]:
             self.assertTrue(evaluate(log.replace(old, new)), old)

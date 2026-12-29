@@ -65,7 +65,8 @@ The matrix crosses each profile with its candidate panel names and SDIO
 IDs. It rotates simulated version replies independently. These combinations
 exercise Linux interfaces and do not identify production configurations.
 The three Plus boards share a device tree. F021 uses the K2 machine options
-and the kernel's Pro DSI path. Both F021 machine descriptions are exported
+and the actual Base device tree, which shares the Pro DSI wiring. Every case
+requires the expected exact machine model and compatible. Both F021 machine descriptions are exported
 for inspection. The structure 1 description omits the Z limit input based
 on the 1.1.8.9 stock configuration. Neither the physical switch nor heater
 behavior is tested by the ARM kernel boot.
@@ -138,3 +139,24 @@ devices check port/driver enumeration only, not exact camera identities or
 capture rates. Retain TLSC6x as untested until evidence establishes a fitted
 controller and matching supported model/driver. Never promote results
 automatically to confirmed fixtures.
+
+### Provisional Base AIC8800DC registration
+
+For F021 structure 0 (owner [#309](https://github.com/carmanspb/k2-unlocked/issues/309)),
+run the original diagnostic pair against the original Base 1.1.8.9 stock
+firmware, with the F021 device-tree selector rather than the F012 selector:
+
+```sh
+python3 tools/k2-kernel/base-aic-registration-contract.py \
+  "$SCRIBBLER_WORK/build-arm/qemu-system-arm" inputs results --fetch
+```
+
+The public 2.0.0 trial must identify both SDIO functions but leave them
+unbound; 2.0.3 must register the interface without associating. Removing the
+firmware entirely must yield `firmware-unavailable`, not a false pass. The
+runner verifies fresh persisted evidence and both unchanged filesystem
+payloads. Supply `--candidate-image`, `--candidate-rootfs` and
+`--candidate-version` together to exercise a matched new diagnostic build.
+The Base stock OTA and released trial archive hashes are pinned. No firmware
+bytes are stored in the repository. This is a provisional model of the shared
+SDIO transport; a real Base owner has not yet confirmed candidate registration.
