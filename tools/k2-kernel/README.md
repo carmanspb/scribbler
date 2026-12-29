@@ -108,3 +108,33 @@ and independently received Goodix events. Those coordinate injections are
 not claimed as visible-target taps on the black screen. This is emulation,
 not a replacement for physical qualification. SDIO enumeration is distinct
 from Wi-Fi driver registration, association and RF behavior.
+
+## Explicit provisional fixtures
+
+Run the separate evidence-scoped cases with a real ARM shared image:
+
+```sh
+python3 tools/k2-kernel/provisional.py /path/to/qemu-system-arm shared.img provisional-logs
+```
+
+Use `--fixture <fixture-id>` (repeatable) for a focused subset and
+`--base-shared-optical` to exercise the existing F012 TJC stateful panel
+model with the actual Base K2 kernel device tree. The result report pins
+the image and emulator SHA-256, distinguishes `PASS (emulated)`, `FAIL`
+and `NOT TESTED`, and includes serial logs and Base structure descriptions.
+
+The Base cases explicitly supply `k2_compat_model=k2` and require the exact
+`Creality K2` machine identity, unlike the earlier shared-Pro-path hardware
+matrix. Both structures use the same Linux device tree; the exported machine
+descriptions distinguish the stock PA15 Z-limit configuration only. No bed
+switch, heater, or motor behavior is tested. Shared TJC optical results
+refer to the F012-derived state machine and actual Linux driver/evdev
+interaction, not proven F021 wiring or real panel output.
+
+Plus SPI and NV3049 cases exercise kernel panel selection and framebuffer
+registration with the permissive emulator. Radio CIS/function-1 enumeration
+does not mean driver binding or network association. Optional generic UVC
+devices check port/driver enumeration only, not exact camera identities or
+capture rates. Retain TLSC6x as untested until evidence establishes a fitted
+controller and matching supported model/driver. Never promote results
+automatically to confirmed fixtures.
