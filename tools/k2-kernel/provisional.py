@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Run explicit provisional ARM kernel cases; no physical qualification."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+import check
+import hardware
+
+HERE = Path(__file__).resolve().parent
+FIXTURES = HERE.parents[1] / 'qemu/hw/arm/fixtures/provisional'
+
+
+def profiles():
+    seen = set()
+    for path in sorted(FIXTURES.glob('*-profile.json')):
+        doc = json.loads(path.read_text())
+        identity = doc['fixture_id']
+        if (doc['schema'] != 1 or doc['status'] != 'provisional'
+                or path.stem != identity + '-profile'
+                or not re.fullmatch('[a-z0-9-]+', identity) or identity in seen):
+            raise ValueError(f'invalid provisional profile {path.name}')
+        seen.add(identity)
+        if not doc['capabilities'] or not doc['not_qualified_by_this_fixture']:
+            raise ValueError(f'missing capability scope {identity}')
+        guest = doc.get('guest')
+        if guest:
+            board, panel, radio = (guest[key] for key in ('board', 'panel', 'radio'))
+            if board not in (*hardware.PLUS, hardware.PRO, *hardware.BASE):
+                raise ValueError(f'unknown board {identity}')
+            if panel not in (check.PLUS if board in hardware.PLUS else check.PRO):
+                raise ValueError(f'wrong panel path {identity}')
+            if radio not in hardware.RADIOS:
+                raise ValueError(f'unknown radio {identity}')
+            if guest['base_kernel'] != (board in hardware.BASE):
+                raise ValueError(f'wrong kernel tree for {identity}')
+        yield doc
+
+
+def test_case(root, qemu, logs, doc):
+    identity = doc['fixture_id']
+    guest = doc.get('guest')
+    if not guest:
+        return dict(fixture_id=identity, status='NOT TESTED',
+                    reason=doc['contract']['required_candidate_gate'])
+    board, panel, radio = (guest[key] for key in ('board', 'panel', 'radio'))
+    parts = hardware.devices(board, guest['motor'], guest['rfid'], guest['cfs'])
+    options = dict(base_kernel=guest['base_kernel'], cameras=guest['cameras'])
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        work = Path(tmp)
+        (work / 'boards').write_text(hardware.fixture(parts))
+        try:
+            log = hardware.run(qemu, root, work, board, panel, radio, **options)
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            log = f'Probe failed: {exc}'
+        errors = hardware.assess(log, panel, radio, parts, *(
+            (work / port).read_bytes() if (work / port).exists() else b''
+            for port in ('main', 'nozzle')), **options)
+        (logs / (identity + '.log')).write_text(log)
+    result = dict(fixture_id=identity, status='FAIL' if errors else 'PASS (emulated)',
+                  selected_model=re.findall(r'Machine model: ([^\r\n]+)', log),
+                  panel=panel, radio=radio, cameras=guest['cameras'], errors=errors,
+                  log=identity + '.log')
+    print(identity, result['status'], errors, flush=True)
+    return result
+
+
+def shared_base_optical(qemu, image, logs):
+    # Reuse the F012 electrical state machine strictly as an assumed shared
+    # wiring model. This does not test F021-specific power or optics.
+    spec = importlib.util.spec_from_file_location('panel_contract', HERE / 'panel-contract.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    out = logs / 'base-shared-tjc-modeled-optical'
+    out.mkdir()
+    try:
+        result = module.run(qemu, image, out, base=True)
+        passed = (result['boot_model'] == ['Creality K2'] and result['panel_driver_enabled']
+                  and not result['kernel_errors'] and result['visible_targets'] == 5
+                  and result['goodix_events'] == 5)
+        result['status'] = 'PASS (modeled shared wiring)' if passed else 'FAIL'
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        result = dict(status='FAIL', error=str(exc))
+    (out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+    print('Base shared TJC', result['status'], flush=True)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('qemu', type=Path)
+    parser.add_argument('image', type=Path)
+    parser.add_argument('logs', type=Path)
+    parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--fixture', action='append')
+    parser.add_argument('--base-shared-optical', action='store_true')
+    args = parser.parse_args()
+    docs = list(profiles())
+    if args.fixture:
+        if set(args.fixture) - {p['fixture_id'] for p in docs}:
+            parser.error('unknown fixture')
+        docs = [p for p in docs if p['fixture_id'] in args.fixture]
+    args.logs.mkdir(parents=True)
+    for board in hardware.BASE:
+        if any((p.get('guest') or {}).get('board') == board for p in docs):
+            (args.logs / (board + '-machine-description.json')).write_text(
+                json.dumps(hardware.base_profile(board), indent=2) + '\n')
+    digest = hashlib.sha256(args.image.read_bytes()).hexdigest()
+    qemu_digest = hashlib.sha256(args.qemu.read_bytes()).hexdigest()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        hardware.initramfs(root)
+        (root / 'z').write_bytes(check.payload(args.image.read_bytes()))
+        with ThreadPoolExecutor(args.jobs) as pool:
+            rows = list(pool.map(lambda doc: test_case(root, args.qemu.resolve(),
+                                                        args.logs.resolve(), doc), docs))
+    optical = shared_base_optical(args.qemu.resolve(), args.image.resolve(), args.logs.resolve()) if args.base_shared_optical else None
+    result = dict(image_sha256=digest, qemu_sha256=qemu_digest, cases=rows,
+                  base_shared_optical=optical)
+    (args.logs / 'provisional.json').write_text(json.dumps(result, indent=2) + '\n')
+    lines = ['# Provisional ARM guest results', '', f'Image SHA-256: `{digest}`', '',
+             'No result establishes physical compatibility. Board labels distinguish evidence, not emulated PCB detection.', '',
+             '| Fixture | Selected kernel model | Result |', '|---|---|---|']
+    for row in rows:
+        lines.append(f"| {row['fixture_id']} | {', '.join(row.get('selected_model', [])) or '—'} | {row['status']} |")
+    if optical:
+        lines.append(f"\nShared F012 TJC model on actual Base K2 DT: {optical['status']}. Structures share the DT; no Z switch, heater, or physical panel is tested.")
+    (args.logs / 'provisional.md').write_text('\n'.join(lines) + '\n')
+    return int(any(r['status'] == 'FAIL' for r in rows) or bool(optical and optical['status'] == 'FAIL'))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
