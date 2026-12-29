@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-c13-chamber-h264-1080p15",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "CR0CN240319C13",
+    "hardware_structure": "0",
+    "stock_firmware": "unknown",
+    "panel_selector": "gc9503cv_ue_480_800"
+  },
+  "capabilities": [
+    {
+      "name": "usb.chamber-bulk-h264",
+      "peripheral": "1d6c:0103 rev0200",
+      "route": "4101000.usb/1 direct high-speed",
+      "required_result": "180 clean 1920x1080 H.264 frames at 15 fps in the physical reference capture; continued real guest synthetic format coverage",
+      "physical_evidence_kind": "maintainer-confirmed physical capture"
+    }
+  ],
+  "physical_evidence": {
+    "positive": "https://github.com/carmanspb/k2-unlocked-platform/pull/212",
+    "frozen_reference": "c13-chamber-usb.json",
+    "limits": "Uses the existing confirmed C13 owner capture; separate matrix format receipt is not a substitute for the longer simultaneous USB policy/CDC contract."
+  },
+  "contract": {
+    "source_provenance": "chamber-capture-evidence.md",
+    "guest_test": "Platform real shared-kernel chamber capture matrix",
+    "receipt_validator": "tools/k2-kernel/chamber-capture-contract.py",
+    "required_candidate_gate": "Platform shared kernel chamber matrix (Plus GC9503, bulk)"
+  },
+  "not_qualified_by_this_fixture": [
+    "usb.physical-interrupt-rate-prediction",
+    "usb.physical-cartographer-firmware-or-scan",
+    "usb.isochronous-camera-compatibility",
+    "usb.nozzle-camera-capture",
+    "display.optical-initialization"
+  ]
+}

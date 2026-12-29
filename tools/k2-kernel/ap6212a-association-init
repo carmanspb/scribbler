@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+trap 'rc=$?; echo "AP6212A_ASSOC FAIL rc=$rc"; while :; do sleep 10; done' EXIT
+export PATH=/bin:/sbin:/usr/sbin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+[ -c /dev/null ] || mount -t devtmpfs dev /dev
+mount -t tmpfs tmpfs /run
+mkdir -p /run/private
+/bin/k2-wifi-firmware probe > /run/radio.log
+cat /run/radio.log
+grep -q '^wifi-check=registered-down$' /run/radio.log
+ifconfig wlan0 up
+iw dev wlan0 connect scribbler-open
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    iw dev wlan0 link > /run/link
+    cat /run/link
+    if grep -q 'SSID: scribbler-open' /run/link; then break; fi
+    sleep 1
+done
+grep -q 'SSID: scribbler-open' /run/link
+printf 'AP6212A_ASSOC link=associated\n'
+ifconfig wlan0 10.0.2.15 netmask 255.255.255.0
+/bin/echo-client
+echo 'AP6212A_ASSOC PASS'
+while :; do sleep 10; done

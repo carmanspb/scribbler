@@ -2,6 +2,7 @@
 #ifndef T113_K2_PANEL_H
 #define T113_K2_PANEL_H
 #include "fixtures/confirmed/f012-tjc-stock.h"
+#include "fixtures/provisional/f012-f021-nv3049-stock.h"
 
 /* This is the panel's state, not a trace of the kernel. A cold reset clears
  * the command registers, and the panel remains blank until it can accept
@@ -17,6 +18,8 @@ typedef struct T113PanelState {
     T113PanelReset primary, secondary;
     uint8_t page, format;
     unsigned wake_stage, software_resets;
+    unsigned nv_count;
+    uint32_t nv_digest;
     bool power_programmed, display_on;
     int64_t next_command_at, scanout_at;
     const char *fault, *wait_reason;
@@ -31,6 +34,8 @@ static inline void t113_panel_clear_commands(T113PanelState *p)
 {
     p->page = p->format = p->wake_stage = 0;
     p->software_resets = 0;
+    p->nv_count = 0;
+    p->nv_digest = 2166136261u;
     p->power_programmed = p->display_on = false;
     p->next_command_at = p->scanout_at = 0;
     p->fault = p->wait_reason = NULL;
@@ -62,6 +67,37 @@ static inline void t113_panel_reset_pin(T113PanelState *p, T113PanelReset *r,
     r->at = now;
     r->high = high;
     r->driven = true;
+}
+
+/* Shared DSI board reset observation; NV3049 has a distinct waveform. */
+static inline void t113_nv3049_primary(T113PanelState *p, bool driven,
+                                       bool high, int64_t now)
+{
+    T113PanelReset *r = &p->primary;
+    if (!driven || !high) {
+        if (r->driven && r->high) {
+            t113_panel_clear_commands(p);
+        }
+        r->phase = driven ? 2 : 0;
+    } else if (!r->driven || !r->high) {
+        r->phase = r->phase == 2 ? 3 : 0;
+        r->at = now;
+    }
+    r->driven = driven;
+    r->high = high;
+}
+
+static inline const char *t113_nv3049_reset_problem(T113PanelState *p,
+                                                    int64_t now)
+{
+    if (p->primary.phase != 3) {
+        return "nv3049-primary-reset-incomplete";
+    }
+    if (p->secondary.phase != 3 || !t113_panel_waited(now, p->secondary.at,
+                                                     NV3049_SECONDARY_FINAL_MS)) {
+        return "nv3049-secondary-reset-or-stock-settle";
+    }
+    return NULL;
 }
 
 static inline const char *t113_panel_reset_problem(T113PanelState *p,

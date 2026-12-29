@@ -58,6 +58,13 @@
       "route": "Z alignment section absent",
       "required_result": "export stock-derived machine description only",
       "physical_evidence_kind": "stock 1.1.8.9 configuration; no physical switch existence or behavior validated"
+    },
+    {
+      "name": "display.provisional-nv3049-init",
+      "peripheral": "NV3049 DSI",
+      "route": "shared C10 platform hypothesis with independent NV3049 stock command/pixel-format/wake state and actual model DT",
+      "required_result": "separate strict modeled stock-equivalence contract; public 2.0.3 expected rejection at early video; new candidate must show all five modeled targets to pass",
+      "physical_evidence_kind": "independent stock 1.1.8.9 U-Boot NV node (nonburst, RGB888, 2 lanes, geometry) and executed panel/reset/open-flow waits; actual panel not physically qualified"
     }
   ],
   "physical_evidence": {
@@ -72,7 +79,9 @@
       "https://github.com/carmanspb/k2-unlocked-platform/blob/bf4372d3d1c960754d60840dfdc471115ff03877/kernel/dts/k2-pro.dts"
     ],
     "guest_test": "tools/k2-kernel/provisional.py",
-    "required_candidate_gate": "Real ARM kernel guest must establish exact scoped synthetic behavior; no physical claims. Failure remains provisional and requires investigation."
+    "required_candidate_gate": "Real ARM kernel guest must establish exact scoped synthetic behavior; no physical claims. Failure remains provisional and requires investigation.",
+    "panel_guest_test": "tools/k2-kernel/nv3049-contract.py",
+    "panel_source_provenance": "f012-f021-nv3049-evidence.md"
   },
   "not_qualified_by_this_fixture": [
     "physical-board-revision detection",

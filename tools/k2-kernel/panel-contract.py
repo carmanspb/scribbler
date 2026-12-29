@@ -106,7 +106,8 @@ def prepare(root, img, panel=PANEL, *, base=False):
                         hex(0x49000000 + offset)], check=True)
 
 
-def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, base=False):
+def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, qemu_args=(), base=False,
+        first_target=None):
     img = image.read_bytes()
     result = {'image_sha256': hashlib.sha256(img).hexdigest(), 'targets': []}
     with tempfile.TemporaryDirectory(prefix='tjc-') as tmp:
@@ -114,7 +115,7 @@ def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, base=False):
         prepare(root, img, panel, base=base)
         command = [str(qemu), '-M', machine, '-nodefaults', '-serial', 'stdio',
                    '-display', 'none', '-nic', 'none', '-no-reboot',
-                   '-qmp', 'unix:qmp,server=on,wait=off']
+                   '-qmp', 'unix:qmp,server=on,wait=off', *qemu_args]
         for name, addr in [('z','0x44000000'),('args','0x40000100'),
                            ('init.cpio','0x49000000'),('stub','0x4b000000,cpu-num=0')]:
             command.extend(['-device', f'loader,file={name},addr={addr},force-raw=on'])
@@ -130,6 +131,8 @@ def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, base=False):
                         rf'PANEL_GUEST target {i} (\d+) (\d+)',
                         serial.read_text(errors='replace')), f'target {i}')
                     x, y = map(int, match.groups())
+                    if i == 1 and first_target is not None:
+                        first_target(root, qmp, logs, x, y)
                     ppm = logs / f'target-{i}.ppm'
                     time.sleep(.25)
                     qmp.call('screendump', filename=str(ppm))

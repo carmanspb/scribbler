@@ -1,0 +1,15 @@
+{
+  "stock": {
+    "version": "1.1.8.0",
+    "url": "https://file2-cdn.creality.com/file/f6cd77396fd708ed5f68bac33567fa35/CR0CN240110C10_R_202611020923_ota_img_V1.1.8.01.img",
+    "archive_sha256": "a5e846f71f89efae219be44c91a7f1f086c7cfed152d6cb4b079652af4d781e1",
+    "rootfs_sha256": "2ba6f51e5d20dbc67d3f19631536078968eeb15283251258b7276090dff4125f"
+  },
+  "trial": {
+    "version": "2.0.0",
+    "url": "https://github.com/carmanspb/k2-unlocked-platform/releases/download/v2.0.6/kernel-test.zip",
+    "archive_sha256": "5d43565f7a16472fac61a4e50b4447b8011461b8cddf36ede2088f304fdff7a5",
+    "image_sha256": "fbf72bc593f0d0a3a47207d4967e49e8a32f6e3cc1869bf6cfca0b32879a1d04",
+    "rootfs_sha256": "97a651131c27ed8d3c7aa34db10250ed4b8f42ae4313de8505d4356c791f5ab1"
+  }
+}

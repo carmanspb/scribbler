@@ -115,7 +115,8 @@ from Wi-Fi driver registration, association and RF behavior.
 Run the separate evidence-scoped cases with a real ARM shared image:
 
 ```sh
-python3 tools/k2-kernel/provisional.py /path/to/qemu-system-arm shared.img provisional-logs
+python3 tools/k2-kernel/provisional.py /path/to/qemu-system-arm shared.img provisional-logs \
+  --storage-inputs storage-inputs --fetch-storage-inputs
 ```
 
 Use `--fixture <fixture-id>` (repeatable) for a focused subset and
@@ -123,6 +124,15 @@ Use `--fixture <fixture-id>` (repeatable) for a focused subset and
 model with the actual Base K2 kernel device tree. The result report pins
 the image and emulator SHA-256, distinguishes `PASS (emulated)`, `FAIL`
 and `NOT TESTED`, and includes serial logs and Base structure descriptions.
+The two storage profiles run the clean, wrong-slot and duplicate-label cases
+with pinned historical images (Pro 2.0.1, Base 2.0.0) and exact stock roots;
+reports carry their own image/rootfs/evidence digests, not the shared image's
+SHA. Reuse already verified inputs by omitting `--fetch-storage-inputs`.
+For exact candidate storage testing, pass the candidate image in place of
+`shared.img`, plus `--storage-candidate-rootfs` and
+`--storage-candidate-version`. The storage profiles require the inputs option;
+non-storage selected fixtures do not. The synthetic UDISK and remaining GPT
+geometry do not establish physical storage or installation compatibility.
 
 The Base cases explicitly supply `k2_compat_model=k2` and require the exact
 `Creality K2` machine identity, unlike the earlier shared-Pro-path hardware
@@ -160,3 +170,22 @@ payloads. Supply `--candidate-image`, `--candidate-rootfs` and
 The Base stock OTA and released trial archive hashes are pinned. No firmware
 bytes are stored in the repository. This is a provisional model of the shared
 SDIO transport; a real Base owner has not yet confirmed candidate registration.
+
+### Provisional NV3049 DSI stock-equivalence contract
+
+The individual NV3049 panel model uses the shared C10 routing hypothesis and
+its own independently extracted [stock protocol evidence](../../qemu/hw/arm/fixtures/provisional/f012-f021-nv3049-evidence.md).
+Run the real kernel with the expected Base or Pro model:
+
+```sh
+python3 tools/k2-kernel/nv3049-contract.py \
+  "$SCRIBBLER_WORK/build-arm/qemu-system-arm" candidate.img nv3049-results --model k2
+```
+
+This defaults to requiring five modeled visible targets and five independent
+Goodix events. The original diagnostic kernel is already known to reject the
+strict stock wait; the hosted historical job asserts that rejection explicitly.
+It does **not** imply physical optical qualification or successful NV3049
+initialization. The F012 TJC fixture remains separate. Reproduce the host
+replay by supplying the verified original official OTA (or `--fetch`) to
+`tools/k2-kernel/test-nv3049-stock.py`.
