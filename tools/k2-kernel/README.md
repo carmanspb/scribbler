@@ -115,7 +115,8 @@ from Wi-Fi driver registration, association and RF behavior.
 Run the separate evidence-scoped cases with a real ARM shared image:
 
 ```sh
-python3 tools/k2-kernel/provisional.py /path/to/qemu-system-arm shared.img provisional-logs
+python3 tools/k2-kernel/provisional.py /path/to/qemu-system-arm shared.img provisional-logs \
+  --storage-inputs storage-inputs --fetch-storage-inputs
 ```
 
 Use `--fixture <fixture-id>` (repeatable) for a focused subset and
@@ -123,6 +124,15 @@ Use `--fixture <fixture-id>` (repeatable) for a focused subset and
 model with the actual Base K2 kernel device tree. The result report pins
 the image and emulator SHA-256, distinguishes `PASS (emulated)`, `FAIL`
 and `NOT TESTED`, and includes serial logs and Base structure descriptions.
+The two storage profiles run the clean, wrong-slot and duplicate-label cases
+with pinned historical images (Pro 2.0.1, Base 2.0.0) and exact stock roots;
+reports carry their own image/rootfs/evidence digests, not the shared image's
+SHA. Reuse already verified inputs by omitting `--fetch-storage-inputs`.
+For exact candidate storage testing, pass the candidate image in place of
+`shared.img`, plus `--storage-candidate-rootfs` and
+`--storage-candidate-version`. The storage profiles require the inputs option;
+non-storage selected fixtures do not. The synthetic UDISK and remaining GPT
+geometry do not establish physical storage or installation compatibility.
 
 The Base cases explicitly supply `k2_compat_model=k2` and require the exact
 `Creality K2` machine identity, unlike the earlier shared-Pro-path hardware

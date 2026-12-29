@@ -130,7 +130,7 @@ def setup(row,layout,stock,trial,case,nonce):
             f.write(data)
         # Every other protected partition contains synthetic sentinels at both
         # ends, not actual owner data. This makes accidental writes visible.
-        for item in partitions[:13]:
+        for item in partitions[:-1]:
             if item['partition'] in (6,7):
                 continue
             tag=(f'K2 fixture {item["partition"]} {item["label"]}\n'.encode()*256)[:4096]
@@ -163,11 +163,11 @@ def setup(row,layout,stock,trial,case,nonce):
     return path,evidence,udisk_start,udisk_size
 
 
-def prepare(row,image,initramfs):
+def prepare(row,image,initramfs,*,model="k2-plus",panel=PANEL,partition_count=14):
     (row/'z').write_bytes(_common.check.payload(image))
     args=('console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 loglevel=8 '
           'maxcpus=1 root=/dev/mmcblk0p7 rootwait ro rootfstype=squashfs '
-          'init=/sbin/init rdinit=/init k2_compatibility=1 k2_compat_model=k2-plus lcm_id='+PANEL)
+          'init=/sbin/init rdinit=/init k2_compatibility=1 k2_compat_model='+model+' lcm_id='+panel)
     dts='/dts-v1/; / { chosen { bootargs = "'+args+'"; }; };'
     (row/'args').write_bytes(subprocess.run(['dtc','-I','dts','-O','dtb'],
         input=dts.encode(),stdout=subprocess.PIPE,check=True).stdout)
@@ -179,6 +179,7 @@ def prepare(row,image,initramfs):
         (folder/'sys').mkdir()
         (folder/'dev').mkdir()
         subprocess.run(['arm-linux-gnueabihf-gcc','-Os','-static','-Wall','-Wextra','-Werror',
+                        f'-DK2_STORAGE_PARTITIONS={partition_count}',
                         HERE/'storage-geometry-guest.c','-o',folder/'init'],check=True)
         with (row/'init.cpio').open('wb') as out:
             subprocess.run(['cpio','--quiet','-o','-H','newc','--owner=0:0'],
@@ -188,8 +189,8 @@ def prepare(row,image,initramfs):
                             hex(0x49000000+off)],check=True)
 
 
-def run_guest(qemu,row,path,name,initramfs,predicate):
-    command=[str(qemu),'-M',MACHINE,'-nodefaults','-display','none','-serial','stdio',
+def run_guest(qemu,row,path,name,initramfs,predicate,*,machine=MACHINE):
+    command=[str(qemu),'-M',machine,'-nodefaults','-display','none','-serial','stdio',
              '-nic','none','-no-reboot','-drive','if=sd,file=disk,format=raw']
     entries=['z,addr=0x44000000','args,addr=0x40000100','stub,addr=0x4b000000,cpu-num=0']
     if initramfs:
