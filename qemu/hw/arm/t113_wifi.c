@@ -20,7 +20,9 @@
  *
  * What the driver loads is stored and never run; this file plays the firmware's part.  (Which
  * of the chip's variants the printer has, its firmware says: the driver looks for its files
- * in /lib/firmware/aic8800dc only.)  The chip
+ * in /lib/firmware/aic8800dc only.) The separate D80 U02 registration
+ * model below uses its own V3 transport and frozen firmware RAM boot
+ * contract, and does not implement a D80 data plane. The DC chip
  * is a "full MAC" one: it scans and associates by itself and hands the system network packets.
  * A scan finds the networks of ../misc/scribbler_wifi_ap.c: "scribbler-open", open, and "scribbler"
  * with a password, whose key agreement the printer's wpa_supplicant does with that file's
@@ -44,6 +46,7 @@
 #include "hw/sd/sd.h"
 #include "hw/sd/sdmmc-internal.h"
 #include "../misc/scribbler_wifi_ap.h"
+#include "t113_aic_d80.h"
 
 #define TYPE_T113_WIFI  "t113-wifi"
 
@@ -55,12 +58,14 @@
 enum {
     MM_RESET_REQ = 0x0000, MM_VERSION_REQ = 0x0004, MM_ADD_IF_REQ = 0x0006, MM_KEY_ADD_REQ = 0x0024,
     MM_CFG_RSSI_REQ = 0x0056, MM_CFG_RSSI_CFM = 0x0086, MM_SET_RF_CALIB_REQ = 0x0069,
-    MM_GET_MAC_ADDR_REQ = 0x0073, MM_GET_STA_INFO_REQ = 0x0075, MM_SET_STACK_START_REQ = 0x007b,
+    MM_GET_MAC_ADDR_REQ = 0x0073, MM_GET_STA_INFO_REQ = 0x0075,
+    MM_SET_TXPWR_IDX_LVL_REQ = 0x0077, MM_SET_STACK_START_REQ = 0x007b,
     MM_GET_FW_VERSION_REQ = 0x0080,
     DBG_MEM_READ_REQ = 0x0400, DBG_MEM_WRITE_REQ = 0x0402, DBG_MEM_BLOCK_WRITE_REQ = 0x040b,
     DBG_MEM_MASK_WRITE_REQ = 0x0411, DBG_START_APP_REQ = 0x040d,
     SCANU_START_REQ = 0x1000, SCANU_START_CFM = 0x1001, SCANU_RESULT_IND = 0x1004,
     SCANU_START_CFM_ADDTIONAL = 0x1009, SCANU_CANCEL_REQ = 0x100a,
+    ME_CONFIG_REQ = 0x1400, ME_CHAN_CONFIG_REQ = 0x1402,
     SM_CONNECT_REQ = 0x1800, SM_CONNECT_IND = 0x1802, SM_DISCONNECT_REQ = 0x1803,
     SM_DISCONNECT_IND = 0x1805, SM_EXTERNAL_AUTH_REQUIRED_RSP = 0x1807,
 };
@@ -85,6 +90,7 @@ static const struct { uint32_t addr, value; } chip_words[] = {
 typedef struct T113Wifi {
     uint32_t identity;
     bool split_id;
+    bool d80, d80_booted;
     NICState *nic;
     NICConf conf;
     qemu_irq irq;                   /* the card's interrupt line, to the SD controller */
@@ -127,7 +133,8 @@ static void wifi_irq(T113Wifi *w)
     /* the card's line: something waits on a function the host has asked to be told of */
     unsigned pending = (!g_queue_is_empty(&w->rxq[1]) ? 2 : 0) | (!g_queue_is_empty(&w->rxq[2]) ? 4 : 0);
 
-    qemu_set_irq(w->irq, (w->f0[0x04] & 1) && (w->f0[0x04] & pending));
+    qemu_set_irq(w->irq, (w->f0[0x04] & 1) && (w->f0[0x04] & pending) &&
+                 (!w->d80 || (w->fn[1][D80_IRQ_ENABLE] & 7)));
 }
 
 /* one unit, alone in a read of its own: header, body, zeros up to whole blocks */
@@ -148,6 +155,9 @@ static void wifi_msg(T113Wifi *w, uint16_t id, const void *param, size_t len)
 
     stw_le_p(u, 12 + len);
     u[2] = UNIT_MSG;
+    if (w->d80) {
+        u[3] = d80_crc8(u);
+    }
     stw_le_p(u + 4, id);
     stw_le_p(u + 10, len);
     stl_le_p(u + 12, 0xaddede2a);
@@ -335,9 +345,15 @@ static uint32_t ram_read32(T113Wifi *w, uint32_t addr)
     uint8_t b[4] = { 0 };
     int i;
 
-    for (i = 0; i < ARRAY_SIZE(chip_words); i++) {
-        if (chip_words[i].addr == addr) {
-            return chip_words[i].value;
+    if (w->d80) {
+        if (addr == 0x40500000) {
+            return 0x00030000; /* plain U02, not H */
+        }
+    } else {
+        for (i = 0; i < ARRAY_SIZE(chip_words); i++) {
+            if (chip_words[i].addr == addr) {
+                return chip_words[i].value;
+            }
         }
     }
     for (i = 0; i < 4; i++) {
@@ -348,6 +364,77 @@ static uint32_t ram_read32(T113Wifi *w, uint32_t addr)
     return ldl_le_p(b);
 }
 
+/* Validate the exact stock U02 firmware payload was written to modeled
+ * RAM, followed by patch structure/pair buffer setup. This is a frozen
+ * registration fixture, not a firmware instruction emulator or a claim
+ * that other valid D80 revisions must use these bytes. */
+static bool d80_start(T113Wifi *w, const uint8_t *p, size_t len)
+{
+    uint32_t config = ram_read32(w, D80_FW_ADDR + 0x198);
+    uint32_t patch = ram_read32(w, D80_FW_ADDR + 0x1a0);
+    uint32_t buffer = ram_read32(w, D80_FW_ADDR + 0x1a4);
+    GChecksum *sum = g_checksum_new(G_CHECKSUM_SHA256);
+    bool valid = len == 8 && ldl_le_p(p) == D80_FW_ADDR &&
+        ldl_le_p(p + 4) == 1 &&
+        ram_read32(w, D80_FW_ADDR + 0x1c) == D80_FW_VERSION &&
+        config == 0x170080 && patch == 0x174000 && buffer == 0x17b57c &&
+        ram_read32(w, patch) == 0x48435450 &&
+        ram_read32(w, patch + 4) == buffer &&
+        ram_read32(w, patch + 8) == 0x50544348 &&
+        ram_read32(w, patch + 12) > 0;
+
+    for (unsigned at = 0; valid && at < D80_FW_SIZE; at += 4096) {
+        uint8_t *page = ram_page(w, D80_FW_ADDR + at, false);
+        if (!page) {
+            valid = false;
+            break;
+        }
+        g_checksum_update(sum, page, MIN(4096, D80_FW_SIZE - at));
+    }
+    valid = valid && !strcmp(g_checksum_get_string(sum), D80_FW_SHA256);
+    g_checksum_free(sum);
+    DPRINT(w, "D80 U02 start %s config=%08x patch=%08x buffer=%08x\n",
+           valid ? "accepted" : "rejected", config, patch, buffer);
+    return valid;
+}
+
+/* Only the observed source-defined BSP and registration messages are
+ * implemented for U02. No generic acknowledgement of unknown vendor
+ * commands, scan or association is implied. */
+static bool d80_message_valid(T113Wifi *w, uint16_t id,
+                              const uint8_t *p, size_t len)
+{
+    switch (id) {
+    case DBG_MEM_READ_REQ:
+        return len == 4;
+    case DBG_MEM_WRITE_REQ:
+    case DBG_START_APP_REQ:
+        return len == 8;
+    case DBG_MEM_MASK_WRITE_REQ:
+        return len == 12;
+    case DBG_MEM_BLOCK_WRITE_REQ:
+        return len == 1032 && ldl_le_p(p + 4) <= 1024;
+    case MM_RESET_REQ:
+    case MM_VERSION_REQ:
+        return w->d80_booted && len == 0;
+    case MM_GET_FW_VERSION_REQ:
+        return w->d80_booted && len == 1;
+    case MM_SET_STACK_START_REQ:
+    case MM_GET_MAC_ADDR_REQ:
+        return w->d80_booted && len == 4;
+    case MM_SET_RF_CALIB_REQ:
+        return w->d80_booted && len == 24;
+    case MM_SET_TXPWR_IDX_LVL_REQ:
+        return w->d80_booted && len == 95;
+    case ME_CONFIG_REQ:
+        return w->d80_booted && len == 112;
+    case ME_CHAN_CONFIG_REQ:
+        return w->d80_booted && len == 254;
+    default:
+        return false;
+    }
+}
+
 /* ---- from the host ---- */
 
 static void wifi_message(T113Wifi *w, uint16_t id, const uint8_t *p, size_t len)
@@ -356,6 +443,10 @@ static void wifi_message(T113Wifi *w, uint16_t id, const uint8_t *p, size_t len)
     uint32_t v;
 
     DPRINT(w, "-> msg %04x, %zu bytes\n", id, len);
+    if (w->d80 && !d80_message_valid(w, id, p, len)) {
+        DPRINT(w, "D80 unmodeled or invalid registration message %04x\n", id);
+        return;
+    }
     switch (id) {
     case DBG_MEM_READ_REQ:
         stl_le_p(a, ldl_le_p(p));
@@ -379,13 +470,20 @@ static void wifi_message(T113Wifi *w, uint16_t id, const uint8_t *p, size_t len)
         wifi_msg(w, id + 1, a, 4);
         break;
     case DBG_START_APP_REQ:
+        if (w->d80) {
+            if (!d80_start(w, p, len)) {
+                return;
+            }
+            w->d80_booted = true;
+        }
         wifi_msg(w, id + 1, a, 4);      /* "the firmware runs": it is this file from the start */
         break;
     case MM_SET_STACK_START_REQ:
         wifi_msg(w, id + 1, a, 2);      /* no 5 GHz band */
         break;
     case MM_GET_FW_VERSION_REQ:
-        a[0] = snprintf((char *)a + 1, 62, "scribbler AIC8800DC");
+        a[0] = snprintf((char *)a + 1, 62, "%s",
+                        w->d80 ? "scribbler AIC8800D80 U02" : "scribbler AIC8800DC");
         wifi_msg(w, id + 1, a, 64);
         break;
     case MM_SET_RF_CALIB_REQ:
@@ -395,7 +493,7 @@ static void wifi_message(T113Wifi *w, uint16_t id, const uint8_t *p, size_t len)
         wifi_msg(w, id + 1, w->mac, 6);
         break;
     case MM_VERSION_REQ:
-        stl_le_p(a, 0x06040300);
+        stl_le_p(a, w->d80 ? D80_FW_VERSION : 0x06040300);
         stl_le_p(a + 16, 0x01000000);   /* a "modem" new enough for the driver's reading of received frames */
         stw_le_p(a + 24, 32);
         a[26] = 4;
@@ -511,15 +609,26 @@ static void wifi_written(T113Wifi *w, const uint8_t *buf, size_t len)
         if (!l || at + 4 + l > len + 4) {
             break;
         }
+        if (w->d80 && buf[at + 3] != d80_crc8(buf + at)) {
+            DPRINT(w, "D80 V3 header CRC mismatch\n");
+            return;
+        }
         if (type == UNIT_MSG) {
             /* length = 12 + parameters: a word of nothing, then id, task, sender, length */
             size_t plen = at + 16 <= len ? lduw_le_p(buf + at + 14) : 0;
 
+            if (w->d80 && (l != 12 + plen || at + 4 + l > len)) {
+                DPRINT(w, "D80 V3 invalid message length\n");
+                return;
+            }
             if (at + 16 + plen <= len) {
                 wifi_message(w, lduw_le_p(buf + at + 8), buf + at + 16, plen);
             }
             break;                      /* one message to a write */
         } else if (type == UNIT_DATA_TX) {
+            if (w->d80) {
+                return; /* not a D80 data-plane fixture */
+            }
             if (at + 4 + l <= len) {
                 wifi_tx(w, buf + at + 4, l);
             }
@@ -634,6 +743,22 @@ static uint8_t io_read(T113Wifi *w, unsigned func, unsigned a)
     if (func > 2) {
         return 0;
     }
+    if (w->d80) {
+        if (func != 1) {
+            return 0;
+        }
+        switch (a) {
+        case D80_IRQ_PENDING:
+            return 0x10; /* awake */
+        case D80_FLOW:
+            return 0x40; /* room for host commands */
+        case D80_RX_STATUS:
+            f = g_queue_peek_head(&w->rxq[1]);
+            return f ? MIN(f->len / 512, 0x77) : 0;
+        default:
+            return a < sizeof(w->fn[0]) ? w->fn[1][a] : 0;
+        }
+    }
     switch (a) {
     case 0x05:
         return 0x10;                            /* awake */
@@ -657,11 +782,13 @@ static void io_write(T113Wifi *w, unsigned func, unsigned a, uint8_t v)
             if (v & 8) {                        /* card reset */
                 wifi_drop_all(w);
                 w->joined = false;
+                w->d80_booted = false;
             }
         } else if (a < 0x1000 && a != 0x00 && a != 0x08 && a != 0x09 && a != 0x0a && a != 0x0b) {
             w->f0[a] = v;
         }
-    } else if (func <= 2 && a < sizeof(w->fn[0])) {
+    } else if (func <= 2 && a < sizeof(w->fn[0]) &&
+               (!w->d80 || func == 1)) {
         w->fn[func][a] = v;
     }
     wifi_irq(w);
@@ -683,7 +810,8 @@ static void xfer_start(T113Wifi *w, uint32_t arg)
         return;
     }
     memset(w->xfer.buf, 0, w->xfer.len);
-    if ((func == 1 || func == 2) && a == 0x08) {
+    if (w->d80 ? (func == 1 && a == D80_RX_FIFO) :
+        ((func == 1 || func == 2) && a == 0x08)) {
         GByteArray *f = g_queue_peek_head(&w->rxq[func]);
 
         if (f) {
@@ -702,7 +830,8 @@ static void xfer_written(T113Wifi *w)
 {
     unsigned i;
 
-    if ((w->xfer.func == 1 || w->xfer.func == 2) && w->xfer.addr == 0x07) {
+    if (w->d80 ? (w->xfer.func == 1 && w->xfer.addr == D80_TX_FIFO) :
+        ((w->xfer.func == 1 || w->xfer.func == 2) && w->xfer.addr == 0x07)) {
         w->out = w->xfer.func;                  /* the answers go back the way the question came */
         wifi_written(w, w->xfer.buf, w->xfer.len);
         w->out = 1;
@@ -720,7 +849,8 @@ static size_t wifi_do_command(SDState *sd, SDRequest *req, uint8_t *resp, size_t
     uint32_t r;
 
     /* Never answer vendor traffic with a different chipset's protocol. */
-    if (w->identity && (req->cmd == 53 || (req->cmd == 52 && func))) {
+    if ((w->identity && (req->cmd == 53 || (req->cmd == 52 && func))) ||
+        (w->d80 && func > 1 && (req->cmd == 52 || req->cmd == 53))) {
         return 0;
     }
     switch (req->cmd) {
@@ -815,7 +945,10 @@ static void wifi_reset(DeviceState *dev)
     w->joined = false;
     timer_del(w->join_timer);
     w->link.state = 0;
-    if (w->identity) {
+    w->d80_booted = false;
+    if (w->d80) {
+        stw_le_p(manfid + 4, 0x0082);
+    } else if (w->identity) {
         stw_le_p(manfid + 2, w->identity >> 16);
         stw_le_p(manfid + 4, w->identity);
     }
@@ -832,7 +965,9 @@ static void wifi_reset(DeviceState *dev)
         w->f0[fn * 0x100] = (w->identity >> 16) == 0x02d0 ? (fn == 1 ? 0 : 2) : 7;
         w->f0[fn * 0x100 + 0x0a] = 0x20 + (fn - 1);     /* its information at 0x2000, 0x2100 */
         memcpy(c, manfid, sizeof(manfid));
-        if (w->split_id && fn == 2) {
+        if (w->d80 && fn == 2) {
+            stw_le_p(c + 4, 0x0182);
+        } else if (w->split_id && fn == 2) {
             stw_le_p(c + 4, 0xc18d);
         }
         c += sizeof(manfid);
@@ -879,10 +1014,10 @@ static const TypeInfo wifi_types[] = {
 DEFINE_TYPES(wifi_types)
 
 void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity,
-                     bool split_id);
+                     bool split_id, bool d80);
 
 void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity,
-                     bool split_id)
+                     bool split_id, bool d80)
 {
     T113Wifi *w = g_new0(T113Wifi, 1);
     NICInfo *nd = qemu_find_nic_info(TYPE_T113_WIFI, true, NULL);
@@ -890,6 +1025,7 @@ void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity,
 
     w->identity = identity;
     w->split_id = split_id;
+    w->d80 = d80;
     the_wifi = w;
     w->irq = sdio_irq;
     w->debug = scribbler_getenv("WIFI_DEBUG") != NULL;
