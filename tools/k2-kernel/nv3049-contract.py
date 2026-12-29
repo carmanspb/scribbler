@@ -12,6 +12,13 @@ MACHINE = ('creality-t113,screen=480x800,panel=dsi,'
            'backlight=5:PF0:low,wifi=aic8800dc')
 
 
+def black_targets(result):
+    targets = result['targets']
+    return len(targets) == 5 and all(
+        tuple(t['pixel']) == (0, 0, 0) and tuple(t['outside']) == (0, 0, 0)
+        and not t['visible'] for t in targets)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('qemu', type=Path)
@@ -40,7 +47,7 @@ def main():
                     and result['panel_driver_enabled'] and not result['kernel_errors']
                     and result['goodix_events'] == 5
                     and result['visible_targets'] == (5 if args.expect == 'visible' else 0)
-                    and (args.expect != 'black' or not any(t['visible'] for t in result['targets']))
+                    and (args.expect != 'black' or black_targets(result))
                     and result['panel_states'] == ([args.expect_reason] if args.expect == 'black' else ['ready'])))
 
 
