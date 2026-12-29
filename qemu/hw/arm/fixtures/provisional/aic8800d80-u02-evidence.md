@@ -40,8 +40,17 @@ reads version at +0x1c, config pointer at +0x198, patch structure at
 +0x1a0, buffer at +0x1a4. From the actual pinned U02 payload:
 0x06090101, 0x170080, 0x174000, 0x17b57c respectively. The model
 returns the bytes actually written into its RAM, not invented DC table
-pointers. Start requires the matching full 328720-byte U02 firmware SHA
-and the actual patch magic/pair buffer writes. This is an exact frozen
+pointers. Start requires the matching full 328720-byte U02 firmware SHA,
+patch magic, exact pair count of three, and all six little-endian words
+at the separate buffer. The table is `patch_tbl_8800d80` in
+`aic8800d80_compat.c` plus the firmware config pointer. The pinned 2.0.3
+actual BSP module (SHA256 `7563f4893662ee394c3ec42a82b07be026c425417dcb7f285d3560844757d24b`)
+contains exactly three offset/value pairs: `(0xb4, 0xf3010000)`,
+`(0x170, 0x0100000a)`, `(0x188, 0x00000001)`. Their absolute addresses
+are `0x170134`, `0x1701f0`, `0x170208`. This reflects the pinned driver
+build and default adaptivity setting, not every possible D80 config.
+Omitting any word or changing its address/value, or changing the count,
+rejects start before any registration reply. This is an exact frozen
 stock reference; it does not claim all valid physical D80 firmware images
 have that hash.
 
@@ -78,8 +87,15 @@ The wrong-revision negative leaves all required filenames present but
 substitutes the actual stock H image under the ordinary U02 filename.
 The real driver loads this payload, then the model rejects the U02
 start (H config pointer 0x170140 rather than 0x170080); actual diagnostic
-returns module-load-failed without a registered wlan0. No fake
-success based on a CIS identity or a copied DC transport.
+returns module-load-failed without a registered wlan0. The patch negatives
+keep the exact kernel and stock radio images,
+but change one uniquely identified table word in the checksum-verified
+BSP module in a disposable copy of the diagnostic rootfs: a zero value
+(the same RAM result as an omitted value) or a changed offset. The
+original driver still writes its valid header and count, so the actual
+guest must fail at modeled start instead of registering. A host test also
+checks every individually omitted/corrupted address/value and invalid
+counts. No fake success based on a CIS identity or a copied DC transport.
 
 Run the existing reference with:
 

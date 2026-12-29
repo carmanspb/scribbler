@@ -373,6 +373,7 @@ static bool d80_start(T113Wifi *w, const uint8_t *p, size_t len)
     uint32_t config = ram_read32(w, D80_FW_ADDR + 0x198);
     uint32_t patch = ram_read32(w, D80_FW_ADDR + 0x1a0);
     uint32_t buffer = ram_read32(w, D80_FW_ADDR + 0x1a4);
+    uint32_t pairs[2 * D80_PATCH_PAIR_COUNT];
     GChecksum *sum = g_checksum_new(G_CHECKSUM_SHA256);
     bool valid = len == 8 && ldl_le_p(p) == D80_FW_ADDR &&
         ldl_le_p(p + 4) == 1 &&
@@ -380,8 +381,15 @@ static bool d80_start(T113Wifi *w, const uint8_t *p, size_t len)
         config == 0x170080 && patch == 0x174000 && buffer == 0x17b57c &&
         ram_read32(w, patch) == 0x48435450 &&
         ram_read32(w, patch + 4) == buffer &&
-        ram_read32(w, patch + 8) == 0x50544348 &&
-        ram_read32(w, patch + 12) > 0;
+        ram_read32(w, patch + 8) == 0x50544348;
+
+    if (valid) {
+        for (unsigned i = 0; i < ARRAY_SIZE(pairs); i++) {
+            pairs[i] = ram_read32(w, buffer + 4 * i);
+        }
+        valid = d80_patch_pairs_valid(ram_read32(w, patch + 12), pairs);
+        DPRINT(w, "D80 U02 patch pairs %s\n", valid ? "valid" : "invalid");
+    }
 
     for (unsigned at = 0; valid && at < D80_FW_SIZE; at += 4096) {
         uint8_t *page = ram_page(w, D80_FW_ADDR + at, false);

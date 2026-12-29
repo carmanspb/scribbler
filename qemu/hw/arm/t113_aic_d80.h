@@ -15,6 +15,30 @@
 #define D80_FW_SIZE     328720
 #define D80_FW_VERSION  0x06090101
 #define D80_FW_SHA256 "2ce84b41de107c43656f98899e86bc65c13afda15ca780c629aead20f3bc56ad"
+/* Plain U02 table from aic8800d80_compat.c as compiled in the pinned
+ * 2.0.3 diagnostic BSP (2.4 GHz, AMSDU RX, default user flags, adap_test off).
+ * Each offset is relative to the firmware's config=0x170080 pointer. */
+#define D80_PATCH_PAIR_COUNT 3
+static inline bool d80_patch_pairs_valid(uint32_t count,
+                                        const uint32_t words[6])
+{
+    static const uint32_t expected[] = {
+        0x00170134, 0xf3010000,
+        0x001701f0, 0x0100000a,
+        0x00170208, 0x00000001,
+    };
+
+    if (count != D80_PATCH_PAIR_COUNT) {
+        return false;
+    }
+    for (unsigned i = 0; i < 2 * D80_PATCH_PAIR_COUNT; i++) {
+        if (words[i] != expected[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static inline uint8_t d80_crc8(const uint8_t *data)
 {
     uint8_t crc = 0;
