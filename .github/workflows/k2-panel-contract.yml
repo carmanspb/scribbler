@@ -88,6 +88,10 @@ jobs:
         run: |
           python3 tools/k2-kernel/aic-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/aic-inputs" "$RUNNER_TEMP/aic-registration" --fetch
+      - name: Provisional AIC8800D80 U02 V3 registration and firmware negatives
+        run: |
+          python3 tools/k2-kernel/d80-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/aic-inputs" "$RUNNER_TEMP/d80-registration" --fetch-base
       - name: Confirm AP6256 real driver, synthetic association and traffic
         run: |
           python3 tools/k2-kernel/ap6256-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
@@ -144,6 +148,9 @@ jobs:
             ${{ runner.temp }}/aic-registration/*/serial.log
             ${{ runner.temp }}/aic-registration/*/evidence.log
             ${{ runner.temp }}/aic-registration/*/result.json
+            ${{ runner.temp }}/d80-registration/*/serial.log
+            ${{ runner.temp }}/d80-registration/*/evidence.log
+            ${{ runner.temp }}/d80-registration/*/result.json
             ${{ runner.temp }}/ap6256/*/serial.log
             ${{ runner.temp }}/ap6256/*/evidence.log
             ${{ runner.temp }}/ap6256/*/result.json

@@ -1,0 +1,20 @@
+{
+  "reference_artifacts": "../confirmed/f012-c10-aic8800dc-artifacts.json",
+  "trial_version": "2.0.3",
+  "base_stock": {
+    "version": "1.1.8.9",
+    "url": "https://file2-cdn.creality.com/file/663530e6957fb76bea859eb92cf051d6/CR0CN200400C10_R_202611231210_ota_img_V1.1.8.91.img",
+    "archive_sha256": "cf01578c1909029721fa0ce2b7e2ca0e06b9f9f749e9aa820745643b2cf6a0da",
+    "rootfs_sha256": "f0fe7fb6fe1b6969d6a1648225fea3397cd5dec79df807440ac3fd2d88e0de05"
+  },
+  "vendor_driver_commit": "d0b8883ce132d1d80b81ba1677a62ddf1f1d2cd9",
+  "firmware_sha256": {
+    "aic_powerlimit_8800d80.txt": "ffc5821662903ea4bb84d42ad4685991cd7bcce69e7713db60d54d425cc0cf4b",
+    "aic_userconfig_8800d80.txt": "56c039d10af63c888b18890f508968a143f034de279fd2c4ec7ee65133e3dbdb",
+    "fw_adid_8800d80_u02.bin": "a526cbd02fcdc495f049f3ad6b5933cb08cd984b16790c716a060d582fee1a56",
+    "fw_patch_8800d80_u02.bin": "96514eb2790783deea3390811473519fd19640c26c532d4263eb8923d2fbb497",
+    "fw_patch_table_8800d80_u02.bin": "ad83e162ac9f6aa033f3b18315d8830bcb13d8cc945bec2c8ec810a2b6eaed47",
+    "fmacfw_8800d80_u02.bin": "2ce84b41de107c43656f98899e86bc65c13afda15ca780c629aead20f3bc56ad",
+    "fmacfw_8800d80_h_u02.bin": "64f5705be73b18874dce85372c973079123ad7c7d1d82c3e99387fe0fa4d6291"
+  }
+}

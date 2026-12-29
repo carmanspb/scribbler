@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "fixture_id": "f021-c10-s0-aic8800d80-u02",
+  "status": "provisional",
+  "printer": {
+    "model": "K2",
+    "factory_model": "F021",
+    "board": "CR0CN200400C10",
+    "hardware_structure": "0",
+    "stock_firmware": "1.1.8.9"
+  },
+  "capabilities": [
+    {
+      "name": "wifi.modeled-driver-registration",
+      "peripheral": "AIC8800D80 U02",
+      "route": "SDIO1 0x04021000, two CIS functions C8A1:0082/0182, V3 function1 transport",
+      "physical_evidence_kind": "source-derived stock inventory; exact fitted revision and registration not physically confirmed",
+      "required_result": "checksum-valid real guest driver registration, wlan0 administratively down with original stock firmware bytes"
+    }
+  ],
+  "contract": {
+    "source_provenance": "aic8800d80-u02-evidence.md",
+    "artifacts": "aic8800d80-u02-artifacts.json",
+    "guest_test": "tools/k2-kernel/d80-registration-contract.py"
+  },
+  "not_qualified_by_this_fixture": [
+    "physical Wi-Fi registration",
+    "H or other D80 variants",
+    "association",
+    "RF",
+    "Bluetooth",
+    "interrupt timing",
+    "optical initialization",
+    "installation"
+  ]
+}

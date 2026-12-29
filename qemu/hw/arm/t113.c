@@ -207,6 +207,7 @@ struct T113State {
     bool wifi_ap6256;
     bool wifi_ap6212a; /* provisional full BCM43430A1 model */
     qemu_irq wifi_wake;
+    bool wifi_aic_d80; /* provisional D80 U02 V3 transport */
     bool wifi_aic_split_id; /* physical F012 C08D/C18D */
     bool wifi_rtl8189fs;                /* a Realtek RTL8189FS there instead of the AIC8800DC */
     uint32_t touch_twi;                 /* which I2C bus the touch chip is on */
@@ -1289,7 +1290,7 @@ static const MemoryRegionOps t113_pio_ops = {
  * finger is down the chip reports about a hundred times a second, and once more when it lifts.
  */
 void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity,
-                     bool split_id);
+                     bool split_id, bool d80);
 void rtl8189fs_init(BusState *sdbus, qemu_irq sdio_irq, const char *nic_alias);
 Chardev *t113_rs485_new(const char *boards_file, bool hi_boards, const char *store);
 void t113_rs485_cfs(Chardev *chr, const char *boxes_file, const char *link_file, const char *store_file);
@@ -2803,7 +2804,8 @@ static void t113_init(MachineState *machine)
         } else if (!s->no_wifi) {
             t113_wifi_init(qdev_get_child_bus(mmc, "sd-bus"),
                            qdev_get_gpio_in_named(mmc, "sdio-irq", 0),
-                           s->wifi_identity, s->wifi_aic_split_id);
+                           s->wifi_identity, s->wifi_aic_split_id,
+                           s->wifi_aic_d80);
         }
     }
 
@@ -3210,6 +3212,7 @@ static char *t113_get_wifi(Object *obj, Error **errp)
     return g_strdup(s->wifi_rtl8189fs ? "rtl8189fs" : s->no_wifi ? "none" :
                     s->wifi_ap6256 ? "ap6256" :
                     s->wifi_ap6212a ? "ap6212a" :
+                    s->wifi_aic_d80 ? "aic8800d80-u02" :
                     s->wifi_aic_split_id ? "aic8800dc-c18d" : "aic8800dc");
 }
 
@@ -3224,14 +3227,15 @@ static void t113_set_wifi(Object *obj, const char *value, Error **errp)
     }
     if (!identity && strcmp(value, "aic8800dc") &&
         strcmp(value, "aic8800dc-c18d") && strcmp(value, "ap6256") &&
-        strcmp(value, "ap6212a") &&
+        strcmp(value, "ap6212a") && strcmp(value, "aic8800d80-u02") &&
         strcmp(value, "rtl8189fs") &&
         strcmp(value, "none")) {
         error_setg(errp, "wifi: aic8800dc, aic8800dc-c18d, ap6256, ap6212a, rtl8189fs, "
-                   "aic8800d80-cis, ap6256-cis, ap6212a-cis or none");
+                   "aic8800d80-u02, aic8800d80-cis, ap6256-cis, ap6212a-cis or none");
         return;
     }
     T113_MACHINE(obj)->wifi_identity = identity;
+    T113_MACHINE(obj)->wifi_aic_d80 = !strcmp(value, "aic8800d80-u02");
     T113_MACHINE(obj)->wifi_aic_split_id = !strcmp(value, "aic8800dc-c18d");
     T113_MACHINE(obj)->wifi_ap6256 = !strcmp(value, "ap6256");
     T113_MACHINE(obj)->wifi_ap6212a = !strcmp(value, "ap6212a");
