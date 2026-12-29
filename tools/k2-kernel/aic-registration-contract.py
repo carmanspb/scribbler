@@ -31,6 +31,8 @@ LIMIT = 132 * 1024
 BASE = TRIAL_SECTOR * 512 + ROOT_SIZE - WINDOW
 PRIMARY = 'sdio:c07vC8A1dC08D'
 SECONDARY = 'sdio:c07vC8A1dC18D'
+MODEL_NAMES = {'k2': 'Creality K2', 'k2-pro': 'Creality K2 Pro',
+               'k2-plus': 'Creality K2 Plus'}
 
 
 def verify(data, digest):
@@ -125,7 +127,7 @@ def check_payloads(path, stock, trial):
 def run(qemu, row, image, stock, trial, expect, version, *,
         panel=PANEL, machine=MACHINE, model='k2-pro',
         primary=PRIMARY, secondary=SECONDARY):
-    if model not in ("k2-pro", "k2"):
+    if model not in MODEL_NAMES:
         raise ValueError("unsupported AIC fixture model")
     row.mkdir(parents=True, exist_ok=False)
     nonce = os.urandom(16)
@@ -162,7 +164,7 @@ def run(qemu, row, image, stock, trial, expect, version, *,
     check_payloads(path,stock,trial)
     (row/'evidence.log').write_bytes(payload)
     text=payload.decode()
-    name = 'Creality K2' if model == 'k2' else 'Creality K2 Pro'
+    name = MODEL_NAMES[model]
     serial = (row/'serial.log').read_text(errors='replace')
     if (f'kernel=6.18.66-k2unlocked-{version}' not in text.splitlines()
             or f'model={model}' not in text.splitlines()
