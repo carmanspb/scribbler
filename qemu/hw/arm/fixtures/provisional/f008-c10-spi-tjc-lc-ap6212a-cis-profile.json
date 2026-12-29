@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-c10-spi-tjc-lc-ap6212a-cis",
+  "status": "provisional",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "CR0CN240110C10",
+    "hardware_structure": "0",
+    "stock_firmware": "unknown"
+  },
+  "capabilities": [
+    {
+      "name": "boot.model-selector",
+      "peripheral": "F008",
+      "route": "https://github.com/carmanspb/k2-unlocked/blob/dd1ec71c2e46f29dd6b738e770bc5ffc65f9332b/site/content/compatibility/K2-Plus-hardware.md",
+      "required_result": "exact kernel machine identity, selected panel identifier, no panic",
+      "physical_evidence_kind": "source-derived hypothesis"
+    },
+    {
+      "name": "display.driver-and-framebuffer",
+      "peripheral": "st7701_9bit_spi_tjc_lc_480_800",
+      "route": "Plus shared RGB666 PD0\u2013PD21, GPIO SPI SCL PB11, SDA PB10, CS PB12, AUX PB9, reset PE13; PWM5/PF0 backlight. Panel-specific init tables, electrical behavior and physical output not modeled.",
+      "required_result": "driver enable and fb0 registration only",
+      "physical_evidence_kind": "permissive synthetic panel, not optical test"
+    },
+    {
+      "name": "touch.driver-registration",
+      "peripheral": "Goodix GT911",
+      "route": "TWI3, address 0x14, reset PE14, interrupt PE15 (same Linux DT assignment)",
+      "required_result": "Goodix input node registered",
+      "physical_evidence_kind": "synthetic device, not physical taps"
+    },
+    {
+      "name": "wifi.sdio-function1-identity",
+      "peripheral": "ap6212a-cis",
+      "route": "SDIO",
+      "required_result": "c00v02D0dA9A6",
+      "physical_evidence_kind": "synthetic CIS/function1 only; no driver or link proof"
+    },
+    {
+      "name": "uart-rs485-eMMC-ethernet-usb",
+      "peripheral": "synthetic UART/RS485 devices, generic CDC, eMMC; synthetic CFS version cfs0_050_G30-cfs0_000_150, motor fixture 022",
+      "route": "T113 common Linux board; UART2 main, UART3 nozzle, UART5 RS-485; USB EHCI controllers 4101000/4200000; modeled eMMC",
+      "required_result": "UART2/3 markers, UART5 addresses + fixture version replies, Ethernet registration, 256MiB synthetic eMMC read, CDC hub port1.1",
+      "physical_evidence_kind": "source-derived synthetic peripheral checks"
+    }
+  ],
+  "physical_evidence": {
+    "status": "No exact board/panel/radio combination confirmed",
+    "limits": "Inventory/stock configuration only, not proof of fitted hardware."
+  },
+  "contract": {
+    "source_provenance": [
+      "https://github.com/carmanspb/k2-unlocked/blob/dd1ec71c2e46f29dd6b738e770bc5ffc65f9332b/site/content/compatibility/K2-Plus-hardware.md",
+      "https://github.com/carmanspb/k2-unlocked-platform/blob/bf4372d3d1c960754d60840dfdc471115ff03877/kernel/dts/k2-plus.dts",
+      "https://github.com/carmanspb/k2-unlocked-platform/blob/bf4372d3d1c960754d60840dfdc471115ff03877/docs/kernel/README.md#board-selection"
+    ],
+    "guest_test": "tools/k2-kernel/provisional.py",
+    "required_candidate_gate": "Real ARM kernel guest must establish exact scoped synthetic behavior; no physical claims. Failure remains provisional and requires investigation."
+  },
+  "not_qualified_by_this_fixture": [
+    "physical-board-revision detection",
+    "display.optical-on-physical-panel",
+    "touch.physical accuracy",
+    "wifi.driver-registration",
+    "wifi.association",
+    "usb.exact-product-identity",
+    "usb.camera-capture",
+    "usb.interrupt-rate",
+    "storage.write-or-recovery",
+    "mcu.vendor-firmware",
+    "Z limit/bed heater/motion",
+    "printer.installation"
+  ],
+  "guest": {
+    "board": "CR0CN240110C10",
+    "panel": "st7701_9bit_spi_tjc_lc_480_800",
+    "radio": "ap6212a-cis",
+    "base_kernel": false,
+    "cameras": false,
+    "motor": "022",
+    "rfid": "009",
+    "cfs": "cfs0_050_G30-cfs0_000_150"
+  }
+}
