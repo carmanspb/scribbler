@@ -84,6 +84,7 @@ static const struct { uint32_t addr, value; } chip_words[] = {
 
 typedef struct T113Wifi {
     uint32_t identity;
+    bool split_id;
     NICState *nic;
     NICConf conf;
     qemu_irq irq;                   /* the card's interrupt line, to the SD controller */
@@ -799,7 +800,8 @@ static void wifi_set_voltage(SDState *sd, uint16_t mv) { }
 static void wifi_reset(DeviceState *dev)
 {
     T113Wifi *w = the_wifi;
-    /* the maker and the card: AIC, 8800DC; the second function's number is not looked at */
+    /* Keep the legacy duplicate identity by default; the exact F012 fixture
+     * exposes C18D on function 2 without changing the vendor protocol. */
     uint8_t manfid[] = { 0x20, 4, 0xa1, 0xc8, 0x8d, 0xc0 };
     static const uint8_t cis0[] = { 0x22, 4, 0x00, 0x00, 0x02, 0x32, 0xff };
     unsigned fn;
@@ -830,6 +832,9 @@ static void wifi_reset(DeviceState *dev)
         w->f0[fn * 0x100] = (w->identity >> 16) == 0x02d0 ? (fn == 1 ? 0 : 2) : 7;
         w->f0[fn * 0x100 + 0x0a] = 0x20 + (fn - 1);     /* its information at 0x2000, 0x2100 */
         memcpy(c, manfid, sizeof(manfid));
+        if (w->split_id && fn == 2) {
+            stw_le_p(c + 4, 0xc18d);
+        }
         c += sizeof(manfid);
         c[0] = 0x22; c[1] = 0x2a; c[2] = 1;     /* function description, 42 bytes */
         stw_le_p(c + 2 + 12, 512);              /* largest block */
@@ -873,15 +878,18 @@ static const TypeInfo wifi_types[] = {
 
 DEFINE_TYPES(wifi_types)
 
-void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity);
+void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity,
+                     bool split_id);
 
-void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity)
+void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity,
+                     bool split_id)
 {
     T113Wifi *w = g_new0(T113Wifi, 1);
     NICInfo *nd = qemu_find_nic_info(TYPE_T113_WIFI, true, NULL);
     DeviceState *card;
 
     w->identity = identity;
+    w->split_id = split_id;
     the_wifi = w;
     w->irq = sdio_irq;
     w->debug = scribbler_getenv("WIFI_DEBUG") != NULL;

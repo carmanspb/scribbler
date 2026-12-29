@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-c13-synthetic-cdc-transport",
+  "status": "provisional",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "CR0CN240319C13",
+    "hardware_structure": "0",
+    "stock_firmware": "unknown"
+  },
+  "capabilities": [
+    {
+      "name": "usb.concurrent-cdc-transport",
+      "peripheral": "Scribbler synthetic 1a86:55d3 CDC ACM, not physical Cartographer 1d50:614e",
+      "route": "4200000.usb/1.1 behind regular USB hub",
+      "required_result": "120 CRC- and sequence-valid framed replies during chamber bulk capture",
+      "physical_evidence_kind": "synthetic responder; no real MCU firmware or probe scan"
+    }
+  ],
+  "physical_evidence": {
+    "limits": "The owner physical A/B obtained 120 valid identify replies in both runs but the candidate had 20 parser discards. No general physical Cartographer transport or timing qualification."
+  },
+  "contract": {
+    "guest_test": "tools/k2-kernel/usb-contract.py",
+    "scope": "Exercise the real Linux CDC driver independently of chamber USB, with deterministic synthetic payloads and protocol framing."
+  },
+  "not_qualified_by_this_fixture": ["physical-cartographer-identify", "cartographer.scan", "usb.isochronous-camera", "usb.interrupt-rate"]
+}
