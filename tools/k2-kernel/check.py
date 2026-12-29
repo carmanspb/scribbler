@@ -24,20 +24,26 @@ def payload(image):
     return data
 
 
-def handoff(panel):
+def handoff(panel, base=False):
     cmd = ('console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 loglevel=8 '
            'maxcpus=1 root=/dev/mmcblk0p8 rootwait lcm_id=' + panel)
+    if base:
+        if panel not in PRO:
+            raise ValueError('Base K2 uses the shared DSI panel path')
+        cmd += ' k2_compat_model=k2'
     dts = '/dts-v1/; / { chosen { bootargs = "' + cmd + '"; }; };'
     return subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb'], input=dts.encode(),
                           stdout=subprocess.PIPE, check=True).stdout
 
 
-def errors(log, panel):
-    model = 'Pro' if panel in PRO else 'Plus'
-    required = [f'Machine model: Creality K2 {model}', 'input: Goodix Capacitive TouchScreen',
+def errors(log, panel, base=False):
+    model = 'Creality K2' if base else 'Creality K2 Pro' if panel in PRO else 'Creality K2 Plus'
+    required = ['input: Goodix Capacitive TouchScreen',
                 'fb0: sun4i-drmdrmfb', 'Waiting for root device /dev/mmcblk0p8',
                 '4101000.usb: EHCI Host Controller', '4200000.usb: EHCI Host Controller']
     failures = [item for item in required if item not in log]
+    if re.findall(r'Machine model: ([^\r\n]+)', log) != [model]:
+        failures.append('Machine model: ' + model)
     if set(re.findall(r'k2-panel-enabled=(\S+)', log)) != {panel}:
         failures.append('panel enable')
     return failures + [item for item in ('Kernel panic', 'Oops:', 'Internal error:', 'BUG:') if item in log]
@@ -67,8 +73,8 @@ def cameras(pro, transfer):
             '-device', 'scribbler-uvc,bus=usb-bus.2,port=1.2,id=secondary,chardev=c2,res=1600x1200']
 
 
-def probe(qemu, root, panel, timeout, devices):
-    (root / 'args').write_bytes(handoff(panel))
+def probe(qemu, root, panel, timeout, devices, base=False):
+    (root / 'args').write_bytes(handoff(panel, base))
     bus = 'dsi' if panel in PRO else 'rgb'
     wifi = 'aic8800dc' if devices and panel in PRO else 'none'
     machine = f'creality-t113,screen=480x800,panel={bus},wifi={wifi},backlight=5:PF0:low'
@@ -83,7 +89,7 @@ def probe(qemu, root, panel, timeout, devices):
                                 stderr=subprocess.STDOUT, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         log = (exc.stdout or b'').decode(errors='replace')
-        failures = errors(log, panel)
+        failures = errors(log, panel, base)
         if devices:
             failures.extend(device_errors(log, panel in PRO))
         return log, failures
@@ -97,6 +103,8 @@ def main():
     parser.add_argument('logs', type=Path)
     parser.add_argument('--panel', choices=PLUS + PRO, action='append')
     parser.add_argument('--seconds', type=int, default=12)
+    parser.add_argument('--include-base', action='store_true',
+                        help='also exercise both permissive F021 DSI handoffs')
     parser.add_argument('--devices', choices=('bulk', 'iso'),
                         help='check UARTs, two UVC cameras and Pro AIC8800DC SDIO enumeration')
     args = parser.parse_args()
@@ -113,10 +121,14 @@ def main():
                         '-o', 'entry.o'], cwd=root, check=True)
         subprocess.run(['arm-linux-gnueabihf-objcopy', '-O', 'binary', 'entry.o', 'stub'],
                        cwd=root, check=True)
-        for panel in args.panel or PLUS + PRO:
-            log, failures = probe(args.qemu.resolve(), root, panel, args.seconds, args.devices)
-            (args.logs / (panel + '.log')).write_text(log)
-            print(panel, 'FAIL ' + ', '.join(failures) if failures else 'PASS', flush=True)
+        cases = [(panel, False) for panel in args.panel or PLUS + PRO]
+        if args.include_base:
+            cases.extend((panel, True) for panel in PRO)
+        for panel, base in cases:
+            log, failures = probe(args.qemu.resolve(), root, panel, args.seconds, args.devices, base)
+            name = ('base-' if base else '') + panel
+            (args.logs / (name + '.log')).write_text(log)
+            print(name, 'FAIL ' + ', '.join(failures) if failures else 'PASS', flush=True)
             failed |= bool(failures)
     return int(failed)
 

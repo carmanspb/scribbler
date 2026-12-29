@@ -1,0 +1,14 @@
+{
+  "black": {
+    "outer_url": "https://github.com/user-attachments/files/36903510/k2-unlocked-developer-compatibility-local-dev-312c6d6-036bf74.zip",
+    "inner_sha256": "123eec7851d4736407d2704764903757fd2968e164d8f7b3d7747560b9cdf106",
+    "image": "6.18.66-k2unlocked-2.0.1.img",
+    "image_sha256": "428d32fd139b11f55366be50ec1b8ca6bf50cbabb11a42ce0dde327a5177c8a5"
+  },
+  "visible": {
+    "outer_url": "https://github.com/user-attachments/files/36910275/k2-unlocked-developer-compatibility-local-dev-69972d6-fbd1af1-13d9f7d-ebcb0c4.zip",
+    "inner_sha256": "96baa844a41dec1e10d59820bb8afa6b139e7a6131f353ca3c5c412a1ab0d205",
+    "image": "6.18.66-k2unlocked-2.0.3.img",
+    "image_sha256": "ff9975aba884c98a0853bb14db162ff33a5c3065826dc5c84272982c11b8c940"
+  }
+}

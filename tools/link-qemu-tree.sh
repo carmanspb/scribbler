@@ -35,13 +35,13 @@ for dir in arm mips misc riscv; do
         fi
     done
     for f in "$REPO/qemu/hw/$dir"/*; do
-        [ -f "$f" ] || continue
+        [ -f "$f" ] || [ "$f" = "$REPO/qemu/hw/arm/fixtures" ] || continue
         to="$TREE/hw/$dir/$(basename "$f")"
         if [ -e "$to" ] && [ ! -L "$to" ]; then
             echo "left alone (a file of the tree, not a link): $to" >&2
             continue
         fi
-        if [ $relative = yes ]; then ln -sfr "$f" "$to"; else ln -sf "$f" "$to"; fi
+        if [ $relative = yes ]; then ln -snfr "$f" "$to"; else ln -snf "$f" "$to"; fi
         made=$((made + 1))
     done
 done

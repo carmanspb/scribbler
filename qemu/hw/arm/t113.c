@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
+#include "t113_k2_panel.h"
 #include "qemu/units.h"
 #include "qemu/error-report.h"
 #include "qemu/log.h"
@@ -175,6 +176,11 @@ struct T113State {
     /* the printer's own, from the machine's properties */
     uint32_t screen_w, screen_h;        /* the panel's dots */
     bool panel_dsi;                     /* the panel hangs on the MIPI-DSI host, not on the RGB pins */
+    bool panel_blank;
+    bool panel_contract;                /* opt-in F012 TJC panel behavioral model */
+    T113PanelState panel_state;
+    /* Independently model GT911 address selection on PE14/PE15. */
+    T113GoodixState goodix_state;
     uint8_t panel_id[3];                /* what a DSI panel answers when asked who it is (registers 0xda, 0xdb, 0xdc) */
     int32_t rs485_uart;                 /* which UART is the RS-485 line; -1: none */
     char *rs485_boards;                 /* a file describing the boards on it (t113_rs485.c) */
@@ -361,7 +367,7 @@ static const MemoryRegionOps t113_tcon_ops = {
  * at once here.  All other registers, and the line drivers' at 0x1000, keep what is written.
  *
  * The panel, a Sitronix ST7701S (Creality's "st7701_9bit_mipi_tjc_480_800"): commands written
- * are taken and forgotten; read, it says who it is - registers 0xda, 0xdb, 0xdc a byte each,
+ * are taken and forgotten by default; the opt-in F012 model retains DCS state. Read, it says who it is - registers 0xda, 0xdb, 0xdc a byte each,
  * the three together as 0x04 - the bytes the printer's device tree lists as lcd_id_1..3.
  * What it answers to any other read is not known here: a zero.
  */
@@ -433,6 +439,84 @@ static int t113_panel_read(T113State *s, uint8_t reg, uint8_t *out)
     }
 }
 
+/* Decode DCS packets delivered to the panel. The DSI host still completes
+ * transfers if the peripheral is asleep or rejects an initialization. */
+static void t113_dsi_panel_write(T113State *s, const uint8_t *tx, int n)
+{
+    T113PanelState *p = &s->panel_state;
+    unsigned len;
+    const uint8_t *payload;
+    uint8_t type = tx[0] & 0x3f;
+
+    if (type != 0x05 && type != 0x15 && type != 0x39) {
+        return; /* other transaction types are not DCS register writes */
+    }
+    if (n < 4 || dsi_ecc(tx[0] | tx[1] << 8 | tx[2] << 16) != tx[3]) {
+        p->fault = "dsi-header-ecc";
+        return;
+    }
+    if (type == 0x39) {
+        len = lduw_le_p(tx + 1);
+        if (!len || len + 6 != n || dsi_crc(tx + 4, len) !=
+            lduw_le_p(tx + 4 + len)) {
+            p->fault = "dsi-long-packet-crc-or-length";
+            return;
+        }
+        payload = tx + 4;
+    } else {
+        len = type == 0x05 ? 1 : 2;
+        payload = tx + 1;
+    }
+    t113_panel_dcs(p, payload, len, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+}
+
+static const char *t113_panel_status(T113State *s)
+{
+    T113PanelState *p = &s->panel_state;
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+    uint32_t *r = s->dsi_regs;
+    const char *reset;
+
+    if (!s->panel_contract) {
+        return "permissive";
+    }
+    reset = t113_panel_reset_problem(p, now);
+    if (reset) {
+        return reset;
+    }
+    if (p->fault) {
+        return p->fault;
+    }
+    if (!p->display_on) {
+        return "panel-display-off";
+    }
+    if (now + 1 < p->scanout_at) {
+        return "panel-display-on-settling";
+    }
+    if (!t113_dsi_video(s)) {
+        return "dsi-video-not-running";
+    }
+    /* PD0..5 are D0+/-, D1+/-, CK+/- in the actual T113 pinmux. */
+    for (unsigned i = 0; i < 6; i++) {
+        if (((s->pio_regs[3 * 0x30 / 4] >> (4 * i)) & 0xf) !=
+            F012_TJC_DSI_PINMUX) {
+            return "dsi-pins-not-routed";
+        }
+    }
+    /* BASIC_CTL.VIDEO_BURST, loop N1 and packed RGB888 pixel header. */
+    if ((r[0x0c / 4] & 1) || ((r[0x44 / 4] >> 16) & 0xfff) !=
+        F012_TJC_DSI_LOOP_N1) {
+        return "dsi-video-burst-or-loop-timing";
+    }
+    if ((r[0x90 / 4] & 0x3f) != F012_TJC_DSI_PIXEL_DT ||
+        ((r[0x90 / 4] >> 8) & 0xffff) != F012_TJC_DSI_PIXEL_WC ||
+        (r[DSI_SIZE1 / 4] & 0xfff) != F012_TJC_Y ||
+        ((r[DSI_SIZE1 / 4] >> 16) & 0xfff) != F012_TJC_DSI_VTOTAL) {
+        return "dsi-video-packet-or-geometry";
+    }
+    return "ready";
+}
+
 static void t113_dsi_start(T113State *s)
 {
     uint32_t *r = s->dsi_regs, jump = r[DSI_JUMP / 4];
@@ -441,6 +525,14 @@ static void t113_dsi_start(T113State *s)
     bool turn = ((jump >> 16) & 0xf) == 7 && ((jump >> 28) & 0xf) == 1;
 
     if ((jump & 0xf) != 4) {
+        if (s->panel_contract && t113_dsi_video(s) && !s->panel_state.fault) {
+            if (!s->panel_state.display_on) {
+                s->panel_state.fault = "dsi-video-start-before-display-on";
+            } else if (qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1 <
+                       s->panel_state.scanout_at) {
+                s->panel_state.fault = "dsi-video-start-before-display-settle";
+            }
+        }
         return;                         /* the picture's programme: it runs on (t113_dsi_video) */
     }
     for (i = 0; i < n; i++) {
@@ -457,6 +549,9 @@ static void t113_dsi_start(T113State *s)
     r[DSI_CTL0 / 4] &= ~1u;             /* sent */
     r[DSI_CMD_CTL / 4] |= BIT(9);
     if (!turn) {
+        if (s->panel_contract) {
+            t113_dsi_panel_write(s, tx, n);
+        }
         return;
     }
     /* 0x06: read a register (DCS); 0x04, 0x14, 0x24: the same asked the "generic" way */
@@ -985,6 +1080,17 @@ static void t113_usb_power(T113State *s)
     }
 }
 
+static void t113_goodix_pins(T113State *s)
+{
+    bool rst_high, irq_high;
+    bool rst_out = t113_pin_output(s, F012_GOODIX_RESET_PIN, &rst_high);
+    bool irq_out = t113_pin_output(s, F012_GOODIX_IRQ_PIN, &irq_high);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    t113_goodix_observe(&s->goodix_state, rst_out, rst_high, irq_out,
+                        irq_high, now);
+}
+
 static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
 {
     T113State *s = opaque;
@@ -1001,6 +1107,19 @@ static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         return;
     }
     s->pio_regs[addr / 4] = value;
+    if (s->panel_contract) {
+        T113PanelState *p = &s->panel_state;
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+        bool high, out;
+
+        out = t113_pin_output(s, F012_TJC_PRIMARY_PIN, &high);
+        t113_panel_reset_pin(p, &p->primary, out, high, now,
+                             F012_TJC_PRIMARY_HIGH_MS, F012_TJC_PRIMARY_LOW_MS);
+        out = t113_pin_output(s, F012_TJC_SECONDARY_PIN, &high);
+        t113_panel_reset_pin(p, &p->secondary, out, high, now,
+                             F012_TJC_SECONDARY_HIGH_MS, F012_TJC_SECONDARY_LOW_MS);
+        t113_goodix_pins(s);
+    }
     if (addr / 0x30 == BUZZER_PIN / 32) {
         t113_buzzer_update(s);
     }
@@ -1090,6 +1209,9 @@ static void gt9xx_report(void *opaque)
     int py = h * (turn == 0 ? wy : turn == 1 ? 1 - wx : turn == 2 ? 1 - wy : wx);
     uint8_t *p = gt9xx_at(s, 0x814f);
 
+    if (s->m->panel_contract && !s->m->goodix_state.irq_ready) {
+        return;
+    }
     if (!s->down && !s->was_down) {
         return;
     }
@@ -1108,8 +1230,15 @@ static void gt9xx_report(void *opaque)
 
 static int gt9xx_event(I2CSlave *i2c, enum i2c_event event)
 {
+    T113TouchState *s = T113_GT9XX(i2c);
+    if ((event == I2C_START_SEND || event == I2C_START_RECV) &&
+        s->m->panel_contract && (!s->m->goodix_state.reset_done ||
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->m->goodix_state.reset_at <
+        F012_GOODIX_RELEASE_WAIT_NS)) {
+        return 1;
+    }
     if (event == I2C_START_SEND) {
-        T113_GT9XX(i2c)->byte = 0;
+        s->byte = 0;
     }
     return 0;
 }
@@ -1499,6 +1628,22 @@ static bool t113_screen_update(void *opaque)
     unsigned turn = s->rotate / 90 % 4;
     int sw, sh, first = -1, last = -1, light = t113_backlight(s);
 
+    if (s->panel_contract && strcmp(t113_panel_status(s), "ready")) {
+        /* The backlight and display engine may be on, but the panel has
+         * not accepted its optical initialization. Do not expose DE pixels,
+         * even a stale frame after the panel has been reset. */
+        if (!s->panel_blank || surface_width(surface) != s->screen_w ||
+            surface_height(surface) != s->screen_h) {
+            qemu_console_resize(s->con, s->screen_w, s->screen_h);
+            surface = qemu_console_surface(s->con);
+            memset(surface_data(surface), 0,
+                   surface_stride(surface) * surface_height(surface));
+            qemu_console_update(s->con, 0, 0, s->screen_w, s->screen_h);
+            s->panel_blank = true;
+        }
+        return true;
+    }
+    s->panel_blank = false;
     if ((!vi_on && !ui_on) || w > 2048 || h > 2048) {
         return true;    /* nothing shown yet: the picture stays as it was */
     }
@@ -2074,6 +2219,9 @@ static void t113_reset(void *opaque)
     memset(s->r_cpucfg_regs, 0, sizeof(s->r_cpucfg_regs));
     memset(s->tcon_regs, 0, sizeof(s->tcon_regs));
     memset(s->dsi_regs, 0, sizeof(s->dsi_regs));
+    memset(&s->panel_state, 0, sizeof(s->panel_state));
+    s->panel_blank = false;
+    memset(&s->goodix_state, 0, sizeof(s->goodix_state));
     t113_ths_reset(s);
     t113_dma_reset(s->dma);
     if (s->spi) {
@@ -2292,6 +2440,12 @@ static void t113_init(MachineState *machine)
 
     if (!s->screen_w || !s->screen_h) {
         error_report("%s: the panel's size is needed (screen=WIDTHxHEIGHT)", MACHINE_GET_CLASS(machine)->name);
+        exit(1);
+    }
+    if (s->panel_contract && (!s->panel_dsi || s->screen_w != F012_TJC_X ||
+        s->screen_h != F012_TJC_Y || s->touch_twi != F012_GOODIX_I2C_BUS ||
+        s->touch_pin != F012_GOODIX_IRQ_PIN || s->rotate)) {
+        error_report("panel-contract: F012 requires DSI 480x800, unrotated, Goodix TWI3/PE15");
         exit(1);
     }
     if (s->touch_twi == s->eeprom_twi) {
@@ -2716,6 +2870,25 @@ static void t113_set_panel(Object *obj, const char *value, Error **errp)
         return;
     }
     T113_MACHINE(obj)->panel_dsi = !strcmp(value, "dsi");
+}
+
+static char *t113_get_panel_contract(Object *obj, Error **errp)
+{
+    return g_strdup(T113_MACHINE(obj)->panel_contract ? F012_TJC_PROFILE : "none");
+}
+
+static void t113_set_panel_contract(Object *obj, const char *value, Error **errp)
+{
+    if (strcmp(value, "none") && strcmp(value, F012_TJC_PROFILE)) {
+        error_setg(errp, "panel-contract: none or " F012_TJC_PROFILE);
+        return;
+    }
+    T113_MACHINE(obj)->panel_contract = strcmp(value, "none") != 0;
+}
+
+static char *t113_get_panel_contract_status(Object *obj, Error **errp)
+{
+    return g_strdup(t113_panel_status(T113_MACHINE(obj)));
 }
 
 static char *t113_get_panel_id(Object *obj, Error **errp)
@@ -3246,6 +3419,10 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "panel", t113_get_panel, t113_set_panel);
     object_class_property_set_description(oc, "panel", "How the panel is connected: rgb (the chip's RGB pins; the default) "
                                           "or dsi (the MIPI-DSI host)");
+    object_class_property_add_str(oc, "panel-contract", t113_get_panel_contract,
+                                  t113_set_panel_contract);
+    object_class_property_add_str(oc, "panel-contract-status",
+                                  t113_get_panel_contract_status, NULL);
     object_class_property_add_str(oc, "panel-id", t113_get_panel_id, t113_set_panel_id);
     object_class_property_set_description(oc, "panel-id", "What a DSI panel answers when asked who it is: three bytes "
                                           "in hex (the device tree's lcd_id_1, _2, _3)");

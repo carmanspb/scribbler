@@ -12,8 +12,9 @@ python3 tools/k2-kernel/check.py /path/to/qemu-system-arm shared.img pro-logs \
 Each case loads the unchanged ARM zImage payload with its appended trees. A small
 ARM entry shim supplies a synthetic bootloader command line through a minimal flattened device tree, hands
 the GIC to Linux and answers PSCI version queries for a single CPU. Five RGB
-handoffs exercise K2 Plus. Two DSI handoffs exercise K2 Pro. The base K2 needs
-a separate kernel target before it can be qualified here.
+handoffs exercise K2 Plus. Two DSI handoffs exercise K2 Pro. Use `--include-base`
+to exercise both F021 DSI selector handoffs with the existing permissive model;
+this does not establish Base K2 optical or installation qualification.
 
 The emulator runs without a root disk or network. The kernel should wait for
 the absent root device after probing hardware. On timeout the checker reads the
@@ -77,3 +78,33 @@ The simulated firmware strings do not exercise vendor MCU code, RFID tag
 reads, filament feeding, drying, motor movement or calibration. Network
 association, real Ethernet links and physical printer operation require
 separate tests.
+
+## Frozen F012 TJC panel behavioral gate
+
+This opt-in profile (`panel-contract=f012-c10-tjc-goodix-stock1183`) models
+stock-derived reset, DSI packet transport, panel wake and settling, pixel
+format, video mode, and Goodix address selection and interrupt delivery.
+The default RGB and DSI options remain permissive; this is not an optical
+qualification for other models or panels. The contract is cold-boot only.
+
+Run with a real ARM emulator and a shared Android image:
+
+```sh
+python3 tools/k2-kernel/panel-contract.py /path/to/qemu-system-arm shared.img panel-logs
+```
+
+The guest writes five targets to `/dev/fb0`. The host checks actual pixels
+through QMP, sends input events, and the real Linux Goodix driver reports all
+five matching coordinates through evdev. A panel that cannot initialize is
+black, independently of the driver's framebuffer or input registration.
+The gate fails when targets are not visible or touches cannot be received.
+
+The two original public developer images can be fetched using
+`fetch-panel-artifacts.py`; their hashes and physical report links are frozen
+in `qemu/hw/arm/fixtures/confirmed/`. Run the positive and negative litmus with
+`--known visible` and `--known black --expect black`, respectively. The latter
+requires a genuine boot, black output for the expected modeled panel reason,
+and independently received Goodix events. Those coordinate injections are
+not claimed as visible-target taps on the black screen. This is emulation,
+not a replacement for physical qualification. SDIO enumeration is distinct
+from Wi-Fi driver registration, association and RF behavior.
