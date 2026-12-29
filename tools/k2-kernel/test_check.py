@@ -24,6 +24,16 @@ class KernelProbe(unittest.TestCase):
             tokens = result.stdout.decode().split()
             self.assertEqual([t for t in tokens if t.startswith('lcm_id=')], ['lcm_id=' + panel])
 
+    def test_base_handoff_uses_explicit_model_and_exact_dsi_panel(self):
+        for panel in check.PRO:
+            args = subprocess.run(['fdtget', '-t', 's', '-', '/chosen', 'bootargs'],
+                input=check.handoff(panel, base=True), stdout=subprocess.PIPE,
+                check=True).stdout.decode().split()
+            self.assertIn('k2_compat_model=k2', args)
+            self.assertIn('lcm_id=' + panel, args)
+        with self.assertRaises(ValueError):
+            check.handoff(check.PLUS[0], base=True)
+
     def test_device_paths_follow_controllers_across_bus_renumbering(self):
         log = """2500800.serial: ttyS2 at MMIO 0x2500800 (irq)
 2500c00.serial: ttyS3 at MMIO 0x2500c00 (irq)
@@ -52,6 +62,9 @@ uvcvideo 1-1.2:1.0: Found UVC 1.10 device
         for extra in ('Kernel panic', 'Oops:', 'k2-panel-enabled=' + check.PRO[1]):
             self.assertTrue(check.errors(log + '\n' + extra, panel))
         self.assertTrue(check.errors(log, check.PLUS[0]))
+        self.assertTrue(check.errors(log, panel, base=True))
+        self.assertFalse(check.errors(log.replace('Creality K2 Pro', 'Creality K2'),
+                                      panel, base=True))
 
 
 if __name__ == '__main__':
