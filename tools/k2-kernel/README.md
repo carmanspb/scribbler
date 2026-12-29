@@ -101,7 +101,7 @@ The gate fails when targets are not visible or touches cannot be received.
 
 The two original public developer images can be fetched using
 `fetch-panel-artifacts.py`; their hashes and physical report links are frozen
-in `qemu/hw/arm/k2-panel-fixtures/`. Run the positive and negative litmus with
+in `qemu/hw/arm/fixtures/confirmed/`. Run the positive and negative litmus with
 `--known visible` and `--known black --expect black`, respectively. The latter
 requires a genuine boot, black output for the expected modeled panel reason,
 and independently received Goodix events. Those coordinate injections are

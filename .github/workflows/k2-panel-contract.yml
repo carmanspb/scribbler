@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'qemu/hw/arm/t113*'
-      - 'qemu/hw/arm/k2-panel-fixtures/**'
+      - 'qemu/hw/arm/fixtures/**'
       - 'tools/k2-kernel/**'
       - 'tools/link-qemu-tree.sh'
       - 'patches/**'
@@ -13,7 +13,7 @@ on:
     branches: [develop, main]
     paths:
       - 'qemu/hw/arm/t113*'
-      - 'qemu/hw/arm/k2-panel-fixtures/**'
+      - 'qemu/hw/arm/fixtures/**'
       - 'tools/k2-kernel/**'
       - 'tools/link-qemu-tree.sh'
       - 'patches/**'

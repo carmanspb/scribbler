@@ -22,7 +22,7 @@ PANEL = 'st7701_9bit_mipi_tjc_480_800'
 MACHINE = ('creality-t113,screen=480x800,panel=dsi,'
            'panel-contract=f012-c10-tjc-goodix-stock1183,'
            'backlight=5:PF0:low,wifi=aic8800dc')
-ARTIFACTS = json.loads((HERE.parents[1] / 'qemu/hw/arm/k2-panel-fixtures/f012-tjc-artifacts.json').read_text())
+ARTIFACTS = json.loads((HERE.parents[1] / 'qemu/hw/arm/fixtures/confirmed/f012-tjc-artifacts.json').read_text())
 KNOWN = {kind: item['image_sha256'] for kind, item in ARTIFACTS.items()}
 
 

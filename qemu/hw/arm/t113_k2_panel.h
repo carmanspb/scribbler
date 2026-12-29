@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef T113_K2_PANEL_H
 #define T113_K2_PANEL_H
-#include "k2-panel-fixtures/f012-tjc-stock.h"
+#include "fixtures/confirmed/f012-tjc-stock.h"
 
 /* This is the panel's state, not a trace of the kernel. A cold reset clears
  * the command registers, and the panel remains blank until it can accept
@@ -186,6 +186,64 @@ static inline void t113_panel_dcs(T113PanelState *p, const uint8_t *data,
             p->wake_stage = 0;
             break;
         }
+    }
+}
+
+/* GT911 is independent of panel readiness. The physical reset and INT
+ * synchronization must both be continuous, including address selection. */
+typedef struct T113GoodixState {
+    bool reset_low, address_high, reset_done, sync_low, irq_ready;
+    int64_t reset_at, address_at, sync_at;
+} T113GoodixState;
+
+static inline void t113_goodix_observe(T113GoodixState *g,
+                                       bool rst_out, bool rst_high,
+                                       bool irq_out, bool irq_high, int64_t now)
+{
+    if (!rst_out && g->reset_low) {
+        g->reset_low = g->address_high = g->reset_done = false;
+        g->sync_low = g->irq_ready = false;
+        return;
+    }
+    if (rst_out && !rst_high) {
+        if (!g->reset_low) {
+            g->reset_low = true;
+            g->reset_at = now;
+            g->address_high = false;
+            g->reset_done = g->sync_low = g->irq_ready = false;
+        }
+        if (irq_out && irq_high && !g->address_high) {
+            g->address_high = true;
+            g->address_at = now;
+        } else if (!irq_out || !irq_high) {
+            g->address_high = false;
+        }
+        return;
+    }
+    if (rst_out && rst_high && g->reset_low) {
+        /* GT911 selects 7-bit address 0x14 with INT high. Linux documents
+         * T2 >10ms and T3 >100us in goodix_reset_no_int_sync. */
+        g->reset_low = false;
+        g->reset_done = g->address_high && irq_out && irq_high &&
+            now - g->reset_at >= F012_GOODIX_RESET_LOW_NS &&
+            now - g->address_at >= F012_GOODIX_ADDR_SETUP_NS;
+        g->reset_at = now;
+    }
+    if (!g->reset_done) {
+        return;
+    }
+    if (irq_out && irq_high) {
+        /* INT returned high: previous low sync duration is invalid. */
+        g->sync_low = g->irq_ready = false;
+    } else if (irq_out && !g->sync_low) {
+        g->irq_ready = false;
+        if (now - g->reset_at >= F012_GOODIX_RELEASE_WAIT_NS) {
+            g->sync_low = true;
+            g->sync_at = now;
+        }
+    } else if (!irq_out && g->sync_low) {
+        g->irq_ready = now - g->sync_at >= F012_GOODIX_SYNC_LOW_NS;
+        g->sync_low = false;
     }
 }
 

@@ -1,4 +1,5 @@
 """Negative controls against the same compiled panel peripheral model."""
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -8,6 +9,18 @@ ARM = Path(__file__).resolve().parents[2] / 'qemu/hw/arm'
 
 
 class PanelContractTests(unittest.TestCase):
+    def test_confirmed_profile_is_capability_specific(self):
+        folder = ARM / 'fixtures/confirmed'
+        profile = json.loads((folder / 'f012-tjc-profile.json').read_text())
+        self.assertEqual(profile['status'], 'confirmed')
+        self.assertEqual(profile['fixture_id'], 'f012-c10-tjc-goodix-stock1183')
+        self.assertEqual({item['name'] for item in profile['capabilities']},
+                         {'display.optical-initialization', 'touch.coordinates-and-irq'})
+        self.assertIn('wifi.driver-registration', profile['not_qualified_by_this_fixture'])
+        self.assertTrue((folder / profile['physical_evidence']['artifacts']).is_file())
+        self.assertTrue((folder / 'AGENTS.md').is_file())
+        self.assertTrue((ARM / 'fixtures/provisional/AGENTS.md').is_file())
+
     def test_stateful_controls(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'test.c'
@@ -57,8 +70,32 @@ static void commands(T113PanelState *p, int delay, bool format)
     if (format) DCS(1352, 0x3a, 0x66);
     DCS(1352, 0x29, 0);
 }
+static void goodix_negative_controls(void)
+{
+    T113GoodixState g = {0};
+    t113_goodix_observe(&g, true, false, false, false, 0);
+    t113_goodix_observe(&g, true, false, true, true, 20000000);
+    t113_goodix_observe(&g, true, true, true, true, 21000000);
+    assert(g.reset_done && !g.irq_ready);
+    t113_goodix_observe(&g, true, true, true, false, 30000000);
+    t113_goodix_observe(&g, true, true, true, true, 30001000);
+    t113_goodix_observe(&g, true, true, false, false, 82000000);
+    assert(!g.irq_ready); /* a brief low pulse cannot count time high */
+    t113_goodix_observe(&g, true, true, true, false, 83000000);
+    t113_goodix_observe(&g, true, true, false, false, 133000000);
+    assert(g.irq_ready);
+    t113_goodix_observe(&g, true, true, true, false, 140000000);
+    t113_goodix_observe(&g, true, true, false, false, 140010000);
+    assert(!g.irq_ready); /* early input release also invalidates sync */
+    memset(&g, 0, sizeof(g));
+    t113_goodix_observe(&g, true, false, true, true, 0);
+    t113_goodix_observe(&g, false, false, true, true, 1000);
+    t113_goodix_observe(&g, true, true, true, true, 20000000);
+    assert(!g.reset_done); /* a floating reset pin did not hold low */
+}
 int main(void)
 {
+    goodix_negative_controls();
     T113PanelState state = {0}, *p = &state;
     resets(p, true);
     commands(p, 254, true);

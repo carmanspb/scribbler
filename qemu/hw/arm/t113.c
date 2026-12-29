@@ -180,9 +180,7 @@ struct T113State {
     bool panel_contract;                /* opt-in F012 TJC panel behavioral model */
     T113PanelState panel_state;
     /* Independently model GT911 address selection on PE14/PE15. */
-    bool goodix_reset_low, goodix_address_high, goodix_reset_done;
-    bool goodix_sync_low, goodix_irq_ready;
-    int64_t goodix_reset_at, goodix_address_at, goodix_sync_at;
+    T113GoodixState goodix_state;
     uint8_t panel_id[3];                /* what a DSI panel answers when asked who it is (registers 0xda, 0xdb, 0xdc) */
     int32_t rs485_uart;                 /* which UART is the RS-485 line; -1: none */
     char *rs485_boards;                 /* a file describing the boards on it (t113_rs485.c) */
@@ -1089,37 +1087,8 @@ static void t113_goodix_pins(T113State *s)
     bool irq_out = t113_pin_output(s, F012_GOODIX_IRQ_PIN, &irq_high);
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    if (rst_out && !rst_high) {
-        if (!s->goodix_reset_low) {
-            s->goodix_reset_low = true;
-            s->goodix_reset_at = now;
-            s->goodix_address_high = false;
-            s->goodix_reset_done = s->goodix_sync_low = s->goodix_irq_ready = false;
-        }
-        if (irq_out && irq_high && !s->goodix_address_high) {
-            s->goodix_address_high = true;
-            s->goodix_address_at = now;
-        } else if (!irq_out || !irq_high) {
-            s->goodix_address_high = false;
-        }
-    } else if (rst_out && rst_high && s->goodix_reset_low) {
-        /* GT911 reset selects 7-bit address 0x14 with INT high. Linux
-         * goodix_reset_no_int_sync documents T2 >10ms and T3 >100us. */
-        s->goodix_reset_low = false;
-        s->goodix_reset_done = s->goodix_address_high && irq_out && irq_high &&
-            now - s->goodix_reset_at >= F012_GOODIX_RESET_LOW_NS &&
-            now - s->goodix_address_at >= F012_GOODIX_ADDR_SETUP_NS;
-        s->goodix_reset_at = now;
-    }
-    if (s->goodix_reset_done && irq_out && !irq_high && !s->goodix_sync_low) {
-        if (now - s->goodix_reset_at >= F012_GOODIX_RELEASE_WAIT_NS) {
-            s->goodix_sync_low = true;
-            s->goodix_sync_at = now;
-        }
-    }
-    if (s->goodix_sync_low && !irq_out) {
-        s->goodix_irq_ready = now - s->goodix_sync_at >= F012_GOODIX_SYNC_LOW_NS;
-    }
+    t113_goodix_observe(&s->goodix_state, rst_out, rst_high, irq_out,
+                        irq_high, now);
 }
 
 static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
@@ -1240,7 +1209,7 @@ static void gt9xx_report(void *opaque)
     int py = h * (turn == 0 ? wy : turn == 1 ? 1 - wx : turn == 2 ? 1 - wy : wx);
     uint8_t *p = gt9xx_at(s, 0x814f);
 
-    if (s->m->panel_contract && !s->m->goodix_irq_ready) {
+    if (s->m->panel_contract && !s->m->goodix_state.irq_ready) {
         return;
     }
     if (!s->down && !s->was_down) {
@@ -1263,8 +1232,8 @@ static int gt9xx_event(I2CSlave *i2c, enum i2c_event event)
 {
     T113TouchState *s = T113_GT9XX(i2c);
     if ((event == I2C_START_SEND || event == I2C_START_RECV) &&
-        s->m->panel_contract && (!s->m->goodix_reset_done ||
-        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->m->goodix_reset_at <
+        s->m->panel_contract && (!s->m->goodix_state.reset_done ||
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->m->goodix_state.reset_at <
         F012_GOODIX_RELEASE_WAIT_NS)) {
         return 1;
     }
@@ -2252,8 +2221,7 @@ static void t113_reset(void *opaque)
     memset(s->dsi_regs, 0, sizeof(s->dsi_regs));
     memset(&s->panel_state, 0, sizeof(s->panel_state));
     s->panel_blank = false;
-    s->goodix_reset_low = s->goodix_address_high = s->goodix_reset_done = false;
-    s->goodix_sync_low = s->goodix_irq_ready = false;
+    memset(&s->goodix_state, 0, sizeof(s->goodix_state));
     t113_ths_reset(s);
     t113_dma_reset(s->dma);
     if (s->spi) {

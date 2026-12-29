@@ -35,7 +35,7 @@ for dir in arm mips misc riscv; do
         fi
     done
     for f in "$REPO/qemu/hw/$dir"/*; do
-        [ -f "$f" ] || [ "$f" = "$REPO/qemu/hw/arm/k2-panel-fixtures" ] || continue
+        [ -f "$f" ] || [ "$f" = "$REPO/qemu/hw/arm/fixtures" ] || continue
         to="$TREE/hw/$dir/$(basename "$f")"
         if [ -e "$to" ] && [ ! -L "$to" ]; then
             echo "left alone (a file of the tree, not a link): $to" >&2

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "fixture_id": "f012-c10-tjc-goodix-stock1183",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2 Pro",
+    "factory_model": "F012",
+    "board": "CR0CN200400C10",
+    "hardware_structure": "0",
+    "stock_firmware": "1.1.8.3"
+  },
+  "capabilities": [
+    {
+      "name": "display.optical-initialization",
+      "peripheral": "st7701_9bit_mipi_tjc_480_800",
+      "route": "MIPI DSI, PD0-PD5; reset PE13/PD19, PWM5/PF0 backlight",
+      "required_result": "five visible targets",
+      "physical_evidence_kind": "owner-confirmed visible image"
+    },
+    {
+      "name": "touch.coordinates-and-irq",
+      "peripheral": "Goodix (GT911 in the stock device tree; physical report identifies Goodix driver)",
+      "route": "TWI3, address 0x14, PE14 reset, PE15 INT",
+      "required_result": "five corresponding visible-target taps",
+      "physical_evidence_kind": "owner-confirmed 5/5 target taps"
+    }
+  ],
+  "physical_evidence": {
+    "positive": "https://github.com/carmanspb/k2-unlocked/issues/232#issuecomment-8161824801",
+    "negative": "https://github.com/carmanspb/k2-unlocked/issues/232#issuecomment-8137134598",
+    "artifacts": "f012-tjc-artifacts.json",
+    "limits": "The earlier screen was black; its 0/5 visible-target result was not a test of the digitizer. No physical cause uniquely isolated."
+  },
+  "contract": {
+    "source_provenance": "evidence.md",
+    "constraints": "f012-tjc-stock.h",
+    "guest_test": "tools/k2-kernel/panel-contract.py",
+    "required_candidate_gate": "Platform shared kernel audit (F012 panel and Goodix)"
+  },
+  "not_qualified_by_this_fixture": ["wifi.driver-registration", "wifi.association", "usb.camera-capture", "usb.interrupt-rate", "storage.write-or-recovery", "mcu.communication", "printer.installation"]
+}

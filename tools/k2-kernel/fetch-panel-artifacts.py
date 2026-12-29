@@ -8,7 +8,7 @@ from pathlib import Path
 import urllib.request
 import zipfile
 
-FIXTURE = Path(__file__).resolve().parents[2] / 'qemu/hw/arm/k2-panel-fixtures/f012-tjc-artifacts.json'
+FIXTURE = Path(__file__).resolve().parents[2] / 'qemu/hw/arm/fixtures/confirmed/f012-tjc-artifacts.json'
 LIMIT = 32 * 1024 * 1024
 
 
