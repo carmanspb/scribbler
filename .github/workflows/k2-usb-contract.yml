@@ -1,0 +1,68 @@
+name: K2 physical-evidence USB contract
+on:
+  pull_request:
+    paths:
+      - 'qemu/hw/arm/t113*'
+      - 'qemu/hw/arm/fixtures/**'
+      - 'qemu/hw/misc/scribbler_uvc*'
+      - 'qemu/hw/misc/scribbler_usb*'
+      - 'tools/k2-kernel/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-usb-contract.yml'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'qemu/hw/arm/t113*'
+      - 'qemu/hw/arm/fixtures/**'
+      - 'qemu/hw/misc/scribbler_uvc*'
+      - 'qemu/hw/misc/scribbler_usb*'
+      - 'tools/k2-kernel/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-usb-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: k2-usb-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  c13-chamber-usb:
+    name: C13 USB controller negative reference
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and guest dependencies
+        run: |
+          echo "SCRIBBLER_WORK=$RUNNER_TEMP/scribbler-usb" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential git ninja-build meson python3 python3-venv \
+            python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
+            libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
+            libepoxy-dev libdrm-dev gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+            cpio device-tree-compiler
+      - name: Validate receipt failure controls
+        run: python3 -m unittest discover -s tools/k2-kernel -p 'test_usb_contract.py' -v
+      - name: Build real ARM machine
+        run: |
+          mkdir -p "$SCRIBBLER_WORK"
+          git clone --depth 1 -b v11.1.3 https://github.com/qemu/qemu.git "$SCRIBBLER_WORK/qemu"
+          bash build.sh k2-arm
+      - name: Obtain original released 2.0.0 kernel
+        run: python3 tools/k2-kernel/fetch-usb-artifact.py "$RUNNER_TEMP/c13-old.img"
+      - name: Historical kernel must pass concurrent transport but fail chamber ITC policy
+        run: |
+          python3 tools/k2-kernel/usb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/c13-old.img" "$RUNNER_TEMP/c13-usb-old" --known old
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c13-usb-negative-evidence
+          path: ${{ runner.temp }}/c13-usb-old/
+          if-no-files-found: error
