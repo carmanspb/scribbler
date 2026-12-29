@@ -42,7 +42,7 @@ jobs:
             python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
             libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
             libepoxy-dev libdrm-dev gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
-            cpio device-tree-compiler
+            cpio device-tree-compiler fdisk squashfs-tools
       - name: Panel state machine negative controls
         run: python3 -m unittest discover -s tools/k2-kernel -v
       - name: Fetch pinned QEMU source and build real ARM machine
@@ -80,6 +80,10 @@ jobs:
             "$RUNNER_TEMP/plus-clock.img" "$RUNNER_TEMP/plus-clock" --expect rgb-no-spi-command
           python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/plus-reset" --expect rgb-reset-incomplete
+      - name: Confirm F012 AIC8800DC registration using original diagnostic pairs
+        run: |
+          python3 tools/k2-kernel/aic-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/aic-inputs" "$RUNNER_TEMP/aic-registration" --fetch
       - name: Provisional F008 four stock-derived SPI/RGB contracts
         run: |
           for variant in tjc lc lc6 dc; do
@@ -108,6 +112,9 @@ jobs:
             ${{ runner.temp }}/plus-visible/
             ${{ runner.temp }}/plus-clock/
             ${{ runner.temp }}/plus-reset/
+            ${{ runner.temp }}/aic-registration/*/serial.log
+            ${{ runner.temp }}/aic-registration/*/evidence.log
+            ${{ runner.temp }}/aic-registration/*/result.json
             ${{ runner.temp }}/spi-visible-*/
             ${{ runner.temp }}/spi-old-dc/
             ${{ runner.temp }}/spi-wrong-dc/

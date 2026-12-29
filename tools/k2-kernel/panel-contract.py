@@ -86,7 +86,7 @@ def pixel(ppm, x, y):
     return tuple(data[at:at+3])
 
 
-def prepare(root, img, panel=PANEL):
+def prepare(root, img, panel=PANEL, *, base=False):
     (root / 'z').write_bytes(check.payload(img))
     folder = root / 'initramfs'
     folder.mkdir()
@@ -100,18 +100,18 @@ def prepare(root, img, panel=PANEL):
     subprocess.run(['arm-linux-gnueabihf-as', HERE / 'entry.S', '-o', 'entry.o'], cwd=root, check=True)
     subprocess.run(['arm-linux-gnueabihf-objcopy', '-O', 'binary', 'entry.o', 'stub'], cwd=root, check=True)
     args = root / 'args'
-    args.write_bytes(check.handoff(panel))
+    args.write_bytes(check.handoff(panel, base=base))
     for key, offset in [('start', 0), ('end', (root / 'init.cpio').stat().st_size)]:
         subprocess.run(['fdtput', '-t', 'x', args, '/chosen', 'linux,initrd-' + key,
                         hex(0x49000000 + offset)], check=True)
 
 
-def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, qemu_args=()):
+def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, qemu_args=(), base=False):
     img = image.read_bytes()
     result = {'image_sha256': hashlib.sha256(img).hexdigest(), 'targets': []}
     with tempfile.TemporaryDirectory(prefix='tjc-') as tmp:
         root = Path(tmp)
-        prepare(root, img, panel)
+        prepare(root, img, panel, base=base)
         command = [str(qemu), '-M', machine, '-nodefaults', '-serial', 'stdio',
                    '-display', 'none', '-nic', 'none', '-no-reboot',
                    '-qmp', 'unix:qmp,server=on,wait=off', *qemu_args]

@@ -44,10 +44,10 @@ def machine_options(board):
     return variants['k2' if board in BASE else 'k2-pro']['machine_options']
 
 
-def run(qemu, root, work, board, panel, radio):
+def run(qemu, root, work, board, panel, radio, *, base_kernel=False, cameras=False):
     addr = 0x49000000
     args = work / 'args'
-    args.write_bytes(check.handoff(panel))
+    args.write_bytes(check.handoff(panel, base=base_kernel))
     for key, offset in [('start', 0), ('end', (root / 'init.cpio').stat().st_size)]:
         subprocess.run(['fdtput', '-t', 'x', args, '/chosen', 'linux,initrd-' + key,
                         hex(addr + offset)], check=True)
@@ -61,6 +61,12 @@ def run(qemu, root, work, board, panel, radio):
            '-display', 'none', '-no-reboot', '-drive', 'if=sd,file=disk,format=raw',
            '-chardev', 'null,id=probe', '-device', 'scribbler-usb2-hub,bus=usb-bus.2,port=1',
            '-device', 'scribbler-usb-serial,bus=usb-bus.2,port=1.1,chip=cdc-acm,chardev=probe']
+    if cameras:
+        resolution = '1920x1080' if board in PLUS else '1280x720'
+        cmd.extend(['-chardev', 'null,id=c0', '-device',
+                    f'scribbler-uvc,bus=usb-bus.0,port=1,id=primary,chardev=c0,h264=on,res={resolution},transfer=bulk',
+                    '-chardev', 'null,id=c2', '-device',
+                    'scribbler-uvc,bus=usb-bus.2,port=1.2,id=secondary,chardev=c2,res=1600x1200'])
     for path, offset in [(root / 'z', '0x44000000'), (args, '0x40000100'),
                          (root / 'init.cpio', hex(addr)), (root / 'stub', '0x4b000000,cpu-num=0')]:
         cmd.extend(['-device', f'loader,file={path},addr={offset},force-raw=on'])
@@ -114,8 +120,8 @@ def variants():
     yield PLUS[0], check.PLUS[0], 'none', {}
 
 
-def assess(log, panel, radio, parts, main, nozzle):
-    issues = [e for e in check.errors(log, panel) if not e.startswith('Waiting for root')]
+def assess(log, panel, radio, parts, main, nozzle, *, base_kernel=False, cameras=False):
+    issues = [e for e in check.errors(log, panel, base=base_kernel) if not e.startswith('Waiting for root')]
     for marker in ('K2DEV complete', 'K2DEV eMMC read', 'K2SYS /sys/block/mmcblk0/size 524288',
                    'dwmac-sun8i 4500000.ethernet:', 'K2SYS /sys/class/net/eth0/ifindex ',
                    'K2SYS /sys/class/tty/ttyACM0/dev ', '2501400.serial: ttyS5 at MMIO 0x2501400'):
@@ -132,6 +138,8 @@ def assess(log, panel, radio, parts, main, nozzle):
     replies = re.findall(r'^K2BUS (\S+) (\S+)', log, re.M)
     if sorted(replies) != sorted((key, value[1]) for key, value in parts.items()):
         issues.append(f'RS485 {replies}')
+    if cameras:
+        issues.extend(check.device_errors(log, panel in check.PRO))
     return issues
 
 
