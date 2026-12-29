@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-c13-gc9503-goodix",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "CR0CN240319C13",
+    "hardware_structure": "0",
+    "stock_firmware": "1.1.8.0"
+  },
+  "capabilities": [
+    {
+      "name": "display.optical-initialization",
+      "peripheral": "gc9503cv_ue_480_800",
+      "route": "RGB666 PD0-PD21, 9-bit SPI PB11 clock/PB10 data/PB12 CS, PE13 reset",
+      "required_result": "five visible targets",
+      "physical_evidence_kind": "owner-confirmed visible image"
+    },
+    {
+      "name": "touch.coordinates-and-irq",
+      "peripheral": "Goodix",
+      "route": "TWI3, address 0x14, PE14 reset, PE15 INT",
+      "required_result": "five corresponding visible-target taps",
+      "physical_evidence_kind": "owner-confirmed 5/5 target taps"
+    }
+  ],
+  "physical_evidence": {
+    "positive": "https://github.com/carmanspb/k2-unlocked/issues/281",
+    "artifacts": "f008-c13-gc9503-artifact.json",
+    "limits": "No physically failing GC9503 historical kernel is asserted. Negative controls mutate only disposable DT GPIO cells."
+  },
+  "contract": {
+    "source_provenance": "f008-c13-gc9503-evidence.md",
+    "constraints": "f008-c13-gc9503.h",
+    "guest_test": "tools/k2-kernel/plus-panel-contract.py",
+    "required_candidate_gate": "Platform shared kernel audit (F008 GC9503 and Goodix)"
+  },
+  "not_qualified_by_this_fixture": [
+    "wifi.driver-registration", "wifi.association", "usb.camera-capture",
+    "usb.interrupt-rate", "storage.write-or-recovery", "mcu.communication",
+    "printer.installation"
+  ]
+}

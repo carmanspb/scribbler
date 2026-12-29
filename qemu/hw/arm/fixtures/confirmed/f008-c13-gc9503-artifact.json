@@ -1,0 +1,10 @@
+{
+  "release": "v2.0.6",
+  "platform_commit": "f68f2978f52208beaa29e881f7b7f50b17e1e9b4",
+  "kernel_version": "6.18.66-k2unlocked-2.0.0",
+  "url": "https://github.com/carmanspb/k2-unlocked-platform/releases/download/v2.0.6/kernel-test.zip",
+  "archive_sha256": "5d43565f7a16472fac61a4e50b4447b8011461b8cddf36ede2088f304fdff7a5",
+  "image": "6.18.66-k2unlocked-2.0.0.img",
+  "image_sha256": "fbf72bc593f0d0a3a47207d4967e49e8a32f6e3cc1869bf6cfca0b32879a1d04",
+  "physical_evidence": "https://github.com/carmanspb/k2-unlocked/issues/281"
+}

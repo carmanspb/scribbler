@@ -86,7 +86,7 @@ def pixel(ppm, x, y):
     return tuple(data[at:at+3])
 
 
-def prepare(root, img, *, base=False):
+def prepare(root, img, panel=PANEL, *, base=False):
     (root / 'z').write_bytes(check.payload(img))
     folder = root / 'initramfs'
     folder.mkdir()
@@ -100,19 +100,19 @@ def prepare(root, img, *, base=False):
     subprocess.run(['arm-linux-gnueabihf-as', HERE / 'entry.S', '-o', 'entry.o'], cwd=root, check=True)
     subprocess.run(['arm-linux-gnueabihf-objcopy', '-O', 'binary', 'entry.o', 'stub'], cwd=root, check=True)
     args = root / 'args'
-    args.write_bytes(check.handoff(PANEL, base=base))
+    args.write_bytes(check.handoff(panel, base=base))
     for key, offset in [('start', 0), ('end', (root / 'init.cpio').stat().st_size)]:
         subprocess.run(['fdtput', '-t', 'x', args, '/chosen', 'linux,initrd-' + key,
                         hex(0x49000000 + offset)], check=True)
 
 
-def run(qemu, image, logs, *, base=False):
+def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, base=False):
     img = image.read_bytes()
     result = {'image_sha256': hashlib.sha256(img).hexdigest(), 'targets': []}
     with tempfile.TemporaryDirectory(prefix='tjc-') as tmp:
         root = Path(tmp)
-        prepare(root, img, base=base)
-        command = [str(qemu), '-M', MACHINE, '-nodefaults', '-serial', 'stdio',
+        prepare(root, img, panel, base=base)
+        command = [str(qemu), '-M', machine, '-nodefaults', '-serial', 'stdio',
                    '-display', 'none', '-nic', 'none', '-no-reboot',
                    '-qmp', 'unix:qmp,server=on,wait=off']
         for name, addr in [('z','0x44000000'),('args','0x40000100'),
@@ -159,7 +159,7 @@ def run(qemu, image, logs, *, base=False):
     result['panel_states'] = sorted(set(t['panel_state'] for t in result['targets']))
     log = serial.read_text(errors='replace')
     result['boot_model'] = re.findall(r'Machine model: ([^\r\n]+)', log)
-    result['panel_driver_enabled'] = set(re.findall(r'k2-panel-enabled=(\S+)', log)) == {PANEL}
+    result['panel_driver_enabled'] = set(re.findall(r'k2-panel-enabled=(\S+)', log)) == {panel}
     result['kernel_errors'] = [marker for marker in ('Kernel panic', 'Oops:', 'Internal error:', 'BUG:')
                                if marker in log]
     result['sdio_enumerated'] = bool(re.search(r'mmc\d+: new high speed SDIO card at address ', log))
