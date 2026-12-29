@@ -1,12 +1,19 @@
 # Provisional profiles
 
-This location is reserved for separately identified, source-derived hardware
-fixtures under investigation. There are no finalized provisional fixtures in
-this directory yet. Existing permissive emulator modes are not evidence of
-physical operation.
+These source-derived fixtures are separate from confirmed hardware. A passing
+synthetic kernel case does not establish physical display output, a radio link,
+camera capture, board revision detection, or a working printer installation.
+Keep unsupported peripherals explicitly untested; never substitute another
+peripheral and call it a pass.
 
-Examples requiring distinct future fixtures include Base K2 DSI where physical
-optical output is unconfirmed, Plus SPI variants with mixed physical reports,
-and Wi-Fi registration where an exact radio identity, driver and firmware
-combination have not yet been exercised in the stateful emulator. Do not
-reuse the confirmed F012 TJC identity as proof for these combinations.
+Use the individual version-1 capability profiles and the actual guest runner
+in `tools/k2-kernel/provisional.py`. Each profile records its evidence,
+physical limitations, and executable scope. Stock description and shared
+routing are hypotheses, not measured board behavior. Freeze and promote an
+individual capability only after the exact physical combination is confirmed
+and the owner approves it.
+
+The optional shared TJC optical run uses the F012 stock-derived state machine
+with the actual F021 device tree. It is a modeled hypothesis for shared wiring,
+not a promotion of either Base structure. Do not modify the frozen F012 model
+to make provisional cases pass.
