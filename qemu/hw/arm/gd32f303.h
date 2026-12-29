@@ -21,11 +21,12 @@ typedef struct GD32State GD32State;
 typedef struct GD32H7 GD32H7;
 
 /*
- * the families Creality's boards use: F303 (Cortex-M4, 120 MHz), E230 (Cortex-M23, 72 MHz) and
+ * the families Creality's boards use: F502 (Cortex-M33, 200 MHz),
+ * F303 (Cortex-M4, 120 MHz), E230 (Cortex-M23, 72 MHz) and
  * H737 (Cortex-M7, 600 MHz; what only it has is in gd32h737.c); and Nations' N32G455 and
  * N32G430 (Cortex-M4F, 144 and 128 MHz; FlashForge's Creator 5: n32g4xx.c)
  */
-typedef enum { GD32_F303, GD32_E230, GD32_H737, GD32_N32G455, GD32_N32G430, GD32_STM32F4 } GD32Family;
+typedef enum { GD32_F303, GD32_E230, GD32_H737, GD32_N32G455, GD32_N32G430, GD32_STM32F4, GD32_F502 } GD32Family;
 
 typedef struct GD32Timer {
     struct GD32State *chip;
@@ -84,6 +85,8 @@ struct GD32State {
     QEMUTimer *st_timer;
     qemu_irq st_irq;
 
+    uint32_t f502_addctl, f502_ckfmcfg1;
+    uint32_t f502_speed[5], f502_af[5][2];
     uint32_t rcu[0x40 / 4], pmu[2], fmc[0x10 / 4], afio[0x20 / 4], fwdgt[4];
     /* F303: interrupts from pin edges (EXTI; gd32f303.c) */
     uint32_t exti[0x18 / 4];

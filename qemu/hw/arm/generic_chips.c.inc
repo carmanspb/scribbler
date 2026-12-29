@@ -41,7 +41,7 @@ static bool gen_has_uuid[NMCU];
 
 /* every "family" a description may name (simchips.rs and the parts library's chip files have the same) */
 static const char *const gen_known[] = {
-    "gd32f303", "gd32e230", "gd32h737", "n32g455", "n32g430", "stm32f103", "rp2040", "at32f403a", "at32f415",
+    "gd32f303", "gd32f502", "gd32e230", "gd32h737", "n32g455", "n32g430", "stm32f103", "rp2040", "at32f403a", "at32f415",
     "stm32f446", "stm32g0b1", "stm32f401", NULL,
 };
 
