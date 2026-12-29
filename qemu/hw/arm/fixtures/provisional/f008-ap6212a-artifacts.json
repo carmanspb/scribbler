@@ -1,0 +1,18 @@
+{
+  "stock": {
+    "version": "1.1.8.0",
+    "url": "https://file2-cdn.creality.com/file/f6cd77396fd708ed5f68bac33567fa35/CR0CN240110C10_R_202611020923_ota_img_V1.1.8.01.img",
+    "archive_sha256": "a5e846f71f89efae219be44c91a7f1f086c7cfed152d6cb4b079652af4d781e1",
+    "rootfs_sha256": "2ba6f51e5d20dbc67d3f19631536078968eeb15283251258b7276090dff4125f",
+    "firmware_sha256": "f4d4add4a0f8f22462345ab4b9fb00a1940cf4ccf132d7305ec5f994693e8530",
+    "nvram_sha256": "3032c154ee2536845c520f92284e17aa67de6ca4e30cc05042dca3af776fe46a"
+  },
+  "diagnostic_positive": {
+    "version": "2.0.3",
+    "url": "https://github.com/user-attachments/files/36910275/k2-unlocked-developer-compatibility-local-dev-69972d6-fbd1af1-13d9f7d-ebcb0c4.zip",
+    "archive_sha256": "fdcbc06d7ed9d485f74074702b266423a8202f3ed1cc2bc94971d38b79ded8cf",
+    "inner_sha256": "96baa844a41dec1e10d59820bb8afa6b139e7a6131f353ca3c5c412a1ab0d205",
+    "image_sha256": "ff9975aba884c98a0853bb14db162ff33a5c3065826dc5c84272982c11b8c940",
+    "rootfs_sha256": "a0c1a2838b90d5845684a5093c25de1b03fa30fb86c4795c6b0f31b2806b7030"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-ap6212a-transport",
+  "status": "provisional",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "unknown",
+    "hardware_structure": "unknown",
+    "stock_firmware": "1.1.8.0 (artifact only)"
+  },
+  "capabilities": [
+    {
+      "name": "wifi.driver-registration",
+      "peripheral": "AP6212A / BCM43430A1 (BCM43438)",
+      "route": "4021000.mmc; SDIO 02D0:A9A6; PG16 rail, PG15 reset, PG10 wake",
+      "required_result": "Real brcmfmac selects brcmfmac43430-sdio and both SDIO functions bind; wlan0 belongs to function 1 and remains down.",
+      "physical_evidence_kind": "None. Synthetic transport model with actual guest driver and matched stock input files."
+    },
+    {
+      "name": "wifi.association",
+      "peripheral": "AP6212A / BCM43430A1",
+      "route": "Synthetic isolated open AP",
+      "required_result": "Real kernel reports joined synthetic AP.",
+      "physical_evidence_kind": "None; guest-only."
+    },
+    {
+      "name": "wifi.traffic",
+      "peripheral": "AP6212A / BCM43430A1",
+      "route": "Restricted synthetic TCP echo",
+      "required_result": "Identical bytes transferred both directions.",
+      "physical_evidence_kind": "None; guest-only."
+    }
+  ],
+  "physical_evidence": {
+    "artifacts": "f008-ap6212a-artifacts.json",
+    "status": "No matching physical AP6212A report confirmed. Stock image includes the exact firmware/NVRAM pair; inclusion does not establish fitted hardware.",
+    "limits": "The inherited BCM43430 SDIO model reports class 0 for both functions. The real physical secondary class is not established; this is not a claimed fitted board/transport identity."
+  },
+  "contract": {
+    "source_provenance": "f008-ap6212a-evidence.md",
+    "guest_test": "tools/k2-kernel/ap6212a-contract.py",
+    "required_candidate_gate": "Run registration, missing/wrong-family inputs, and isolated open association plus TCP echo. Do not change confirmed AP6256 or AIC evidence."
+  },
+  "not_qualified_by_this_fixture": [
+    "wifi.physical-driver-registration",
+    "wifi.wpa2",
+    "wifi.regulatory-compliance",
+    "wifi.rf-performance",
+    "wifi.firmware-machine-code-execution",
+    "wifi.mislabeled-firmware-content-rejection",
+    "display.optical",
+    "printer.installation"
+  ]
+}

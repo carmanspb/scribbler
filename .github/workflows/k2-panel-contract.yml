@@ -126,6 +126,10 @@ jobs:
           python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-software-reset" --variant dc \
             --software-reset-negative --expect st7701-software-reset-after-init
+      - name: Exercise provisional AP6212A real driver and synthetic traffic
+        run: |
+          python3 tools/k2-kernel/ap6212a-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/ap6256-inputs" "$RUNNER_TEMP/ap6212a"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -153,3 +157,6 @@ jobs:
             ${{ runner.temp }}/spi-reset-dc/
             ${{ runner.temp }}/spi-clock-*/
             ${{ runner.temp }}/spi-software-reset/
+            ${{ runner.temp }}/ap6212a/*/serial.log
+            ${{ runner.temp }}/ap6212a/*/evidence.log
+            ${{ runner.temp }}/ap6212a/*/result.json
