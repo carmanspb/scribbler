@@ -42,7 +42,7 @@ jobs:
             python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
             libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
             libepoxy-dev libdrm-dev gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
-            cpio device-tree-compiler
+            cpio device-tree-compiler fdisk squashfs-tools
       - name: Evidence scope and selector tests
         run: python3 -m unittest discover -s tools/k2-kernel -v
       - name: Fetch pinned QEMU source and build real ARM machine
@@ -56,6 +56,10 @@ jobs:
         run: |
           python3 tools/k2-kernel/provisional.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/provisional-results" --base-shared-optical
+      - name: Provisional F021 AIC registration on original diagnostic pairs
+        run: |
+          python3 tools/k2-kernel/base-aic-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/base-aic-inputs" "$RUNNER_TEMP/base-aic-results" --fetch
       - name: Replay independent stock NV3049 command and negative controls
         run: python3 tools/k2-kernel/test-nv3049-stock.py "$RUNNER_TEMP/nv3049-stock.img" --fetch
       - name: Record known NV3049 stock-equivalence rejection (not a compatibility pass)
@@ -74,5 +78,8 @@ jobs:
           name: provisional-kernel-evidence
           path: |
             ${{ runner.temp }}/provisional-results/
+            ${{ runner.temp }}/base-aic-results/*/result.json
+            ${{ runner.temp }}/base-aic-results/*/serial.log
+            ${{ runner.temp }}/base-aic-results/*/evidence.log
             ${{ runner.temp }}/nv3049-*/serial.log
             ${{ runner.temp }}/nv3049-*/result.json

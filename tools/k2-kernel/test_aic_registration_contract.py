@@ -14,6 +14,10 @@ spec.loader.exec_module(contract)
 
 
 class RegistrationEvidenceTests(unittest.TestCase):
+    def test_exact_model_names_include_shared_broadcom_runner(self):
+        self.assertEqual(contract.MODEL_NAMES, {'k2': 'Creality K2',
+                         'k2-pro': 'Creality K2 Pro', 'k2-plus': 'Creality K2 Plus'})
+
     def test_stale_corrupted_and_valid_records(self):
         payload = b'wifi-check=registered-down\n'
         nonce = bytes(range(16))

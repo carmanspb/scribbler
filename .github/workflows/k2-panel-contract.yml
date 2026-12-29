@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'qemu/hw/arm/t113*'
+      - 'qemu/hw/misc/scribbler_bcm43430.*'
+      - 'qemu/hw/misc/scribbler_wifi_ap.*'
       - 'qemu/hw/arm/fixtures/**'
       - 'tools/k2-kernel/**'
       - 'tools/link-qemu-tree.sh'
@@ -13,6 +15,8 @@ on:
     branches: [develop, main]
     paths:
       - 'qemu/hw/arm/t113*'
+      - 'qemu/hw/misc/scribbler_bcm43430.*'
+      - 'qemu/hw/misc/scribbler_wifi_ap.*'
       - 'qemu/hw/arm/fixtures/**'
       - 'tools/k2-kernel/**'
       - 'tools/link-qemu-tree.sh'
@@ -84,6 +88,10 @@ jobs:
         run: |
           python3 tools/k2-kernel/aic-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/aic-inputs" "$RUNNER_TEMP/aic-registration" --fetch
+      - name: Confirm AP6256 real driver, synthetic association and traffic
+        run: |
+          python3 tools/k2-kernel/ap6256-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/ap6256-inputs" "$RUNNER_TEMP/ap6256" --fetch
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -98,3 +106,6 @@ jobs:
             ${{ runner.temp }}/aic-registration/*/serial.log
             ${{ runner.temp }}/aic-registration/*/evidence.log
             ${{ runner.temp }}/aic-registration/*/result.json
+            ${{ runner.temp }}/ap6256/*/serial.log
+            ${{ runner.temp }}/ap6256/*/evidence.log
+            ${{ runner.temp }}/ap6256/*/result.json

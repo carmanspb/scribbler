@@ -13,6 +13,7 @@
 #include "qemu/osdep.h"
 #include "t113_k2_panel.h"
 #include "t113_gc9503.h"
+#include "../misc/scribbler_bcm43430.h"
 #include "t113_nv3049_panel.h"
 #include "qemu/units.h"
 #include "qemu/error-report.h"
@@ -200,6 +201,8 @@ struct T113State {
     bool storage_nand;                  /* it starts from a SPI-NAND chip (and has an SD card), not from an eMMC */
     bool no_wifi;                       /* no Wi-Fi chip that is modelled here on the second SD controller */
     uint32_t wifi_identity; /* optional SDIO enumeration fixture */
+    bool wifi_ap6256;
+    qemu_irq wifi_wake;
     bool wifi_aic_split_id; /* physical F012 C08D/C18D */
     bool wifi_rtl8189fs;                /* a Realtek RTL8189FS there instead of the AIC8800DC */
     uint32_t touch_twi;                 /* which I2C bus the touch chip is on */
@@ -1220,6 +1223,13 @@ static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
     }
     if (s->n_usb_power) {
         t113_usb_power(s);
+    }
+    if (s->wifi_ap6256) {
+        bool enable, reset;
+        bool en_out = t113_pin_output(s, 6 * 32 + 16, &enable);
+        bool rst_out = t113_pin_output(s, 6 * 32 + 15, &reset);
+        scribbler_bcm43430_reg_on(NULL, 0,
+                                en_out && rst_out && enable && reset);
     }
 }
 
@@ -2737,6 +2747,11 @@ static void t113_init(MachineState *machine)
         sysbus_connect_irq(SYS_BUS_DEVICE(mmc), 0, qdev_get_gpio_in(s->gic, T113_IRQ_MMC1));
         if (s->wifi_rtl8189fs) {
             rtl8189fs_init(qdev_get_child_bus(mmc, "sd-bus"), qdev_get_gpio_in_named(mmc, "sdio-irq", 0), "t113-wifi");
+        } else if (s->wifi_ap6256) {
+            s->wifi_wake = qemu_allocate_irq(t113_pin_set, s, 6 * 32 + 10);
+            scribbler_bcm43456_init(qdev_get_child_bus(mmc, "sd-bus"),
+                                   &s->wifi_wake, "t113-wifi", true);
+            scribbler_bcm43430_card_irq(qdev_get_gpio_in_named(mmc, "sdio-irq", 0));
         } else if (!s->no_wifi) {
             t113_wifi_init(qdev_get_child_bus(mmc, "sd-bus"),
                            qdev_get_gpio_in_named(mmc, "sdio-irq", 0),
@@ -3142,6 +3157,7 @@ static char *t113_get_wifi(Object *obj, Error **errp)
         }
     }
     return g_strdup(s->wifi_rtl8189fs ? "rtl8189fs" : s->no_wifi ? "none" :
+                    s->wifi_ap6256 ? "ap6256" :
                     s->wifi_aic_split_id ? "aic8800dc-c18d" : "aic8800dc");
 }
 
@@ -3155,14 +3171,16 @@ static void t113_set_wifi(Object *obj, const char *value, Error **errp)
         }
     }
     if (!identity && strcmp(value, "aic8800dc") &&
-        strcmp(value, "aic8800dc-c18d") && strcmp(value, "rtl8189fs") &&
+        strcmp(value, "aic8800dc-c18d") && strcmp(value, "ap6256") &&
+        strcmp(value, "rtl8189fs") &&
         strcmp(value, "none")) {
-        error_setg(errp, "wifi: aic8800dc, aic8800dc-c18d, rtl8189fs, "
+        error_setg(errp, "wifi: aic8800dc, aic8800dc-c18d, ap6256, rtl8189fs, "
                    "aic8800d80-cis, ap6256-cis, ap6212a-cis or none");
         return;
     }
     T113_MACHINE(obj)->wifi_identity = identity;
     T113_MACHINE(obj)->wifi_aic_split_id = !strcmp(value, "aic8800dc-c18d");
+    T113_MACHINE(obj)->wifi_ap6256 = !strcmp(value, "ap6256");
     T113_MACHINE(obj)->no_wifi = !strcmp(value, "none");
     T113_MACHINE(obj)->wifi_rtl8189fs = !strcmp(value, "rtl8189fs");
 }
@@ -3561,7 +3579,7 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "storage", "What the board starts from: emmc (the default; -drive if=sd) or "
                                           "nand (a SPI-NAND chip, -drive if=mtd, and an SD card, -drive if=sd)");
     object_class_property_add_str(oc, "wifi", t113_get_wifi, t113_set_wifi);
-    object_class_property_set_description(oc, "wifi", "The Wi-Fi chip on the second SD controller: aic8800dc (the default), aic8800dc-c18d (F012), rtl8189fs or none");
+    object_class_property_set_description(oc, "wifi", "The Wi-Fi chip on the second SD controller: aic8800dc (the default), aic8800dc-c18d (F012), ap6256 (BCM4345/9), rtl8189fs or none");
     object_class_property_add(oc, "buzzer-pwm", "int32", t113_get_buzzer_pwm, t113_set_buzzer_pwm, NULL, NULL);
     object_class_property_set_description(oc, "buzzer-pwm", "Which PWM channel drives the buzzer (6, the default: on PF4, which "
                                           "some printers switch as a plain pin instead; 0 to 7; -1: no buzzer)");
