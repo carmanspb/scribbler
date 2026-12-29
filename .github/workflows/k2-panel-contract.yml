@@ -64,6 +64,22 @@ jobs:
         run: |
           python3 tools/k2-kernel/check.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-permissive" --seconds 15 --include-base
+      - name: Obtain original frozen Plus artifact
+        run: python3 tools/k2-kernel/fetch-plus-panel-artifact.py "$RUNNER_TEMP/plus-released.img"
+      - name: Physically visible Plus release must render and handle taps
+        run: |
+          python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/plus-visible" --known
+      - name: Plus actual GPIO mutations must reject optical initialization
+        run: |
+          python3 tools/k2-kernel/mutate-plus-panel-dtb.py "$RUNNER_TEMP/plus-released.img" \
+            "$RUNNER_TEMP/plus-clock.img" spi-scl-gpios 11 8
+          python3 tools/k2-kernel/mutate-plus-panel-dtb.py "$RUNNER_TEMP/plus-released.img" \
+            "$RUNNER_TEMP/plus-reset.img" reset-gpios 13 12
+          python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-clock.img" "$RUNNER_TEMP/plus-clock" --expect rgb-no-spi-command
+          python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/plus-reset" --expect rgb-reset-incomplete
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -72,3 +88,6 @@ jobs:
             ${{ runner.temp }}/panel-visible/
             ${{ runner.temp }}/panel-black/
             ${{ runner.temp }}/panel-permissive/
+            ${{ runner.temp }}/plus-visible/
+            ${{ runner.temp }}/plus-clock/
+            ${{ runner.temp }}/plus-reset/
