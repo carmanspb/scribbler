@@ -13,7 +13,7 @@
   review, and recorded evidence. Never regenerate or promote automatically.
 
 Share device-model code where the wiring/protocol is common; keep board,
-selector, firmware and capability evidence identities distinct. The F012 TJC and F008 GC9503 display and Goodix capabilities are in
+selector, firmware and capability evidence identities distinct. The F012 TJC and F008 GC9503 display and Goodix capabilities and F012 AIC8800DC SDIO driver registration are in
 `confirmed/` as independent fixtures. There is no
 claim that all nominally compatible variants will work on physical hardware.
 
