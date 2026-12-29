@@ -12,6 +12,7 @@
  */
 #include "qemu/osdep.h"
 #include "t113_k2_panel.h"
+#include "t113_nv3049_panel.h"
 #include "qemu/units.h"
 #include "qemu/error-report.h"
 #include "qemu/log.h"
@@ -177,7 +178,8 @@ struct T113State {
     uint32_t screen_w, screen_h;        /* the panel's dots */
     bool panel_dsi;                     /* the panel hangs on the MIPI-DSI host, not on the RGB pins */
     bool panel_blank;
-    bool panel_contract;                /* opt-in F012 TJC panel behavioral model */
+    bool panel_contract;                /* opt-in DSI panel behavioral model */
+    bool nv3049_contract;               /* provisional NV3049 protocol */
     T113PanelState panel_state;
     /* Independently model GT911 address selection on PE14/PE15. */
     T113GoodixState goodix_state;
@@ -467,7 +469,25 @@ static void t113_dsi_panel_write(T113State *s, const uint8_t *tx, int n)
         len = type == 0x05 ? 1 : 2;
         payload = tx + 1;
     }
-    t113_panel_dcs(p, payload, len, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    if (s->nv3049_contract) {
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+        const char *reset = t113_nv3049_reset_problem(p, now);
+        /* Retain NV3049 reset and wake timing evidence in this opt-in profile. */
+        if (len == 2 && (payload[0] == 0x01 || payload[0] == 0x11 ||
+                         payload[0] == 0x29)) {
+            fprintf(stderr, "NV3049 TRACE cmd=%02x val=%02x now=%" PRId64
+                    " secondary-age=%" PRId64 " reset=%s\n", payload[0],
+                    payload[1], now, now - p->secondary.at,
+                    reset ? reset : "ok");
+        }
+        if (!reset) {
+            t113_nv3049_dcs(p, payload, len, now);
+        } else if (!p->fault) {
+            p->fault = reset;
+        }
+    } else {
+        t113_panel_dcs(p, payload, len, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    }
 }
 
 static const char *t113_panel_status(T113State *s)
@@ -480,7 +500,8 @@ static const char *t113_panel_status(T113State *s)
     if (!s->panel_contract) {
         return "permissive";
     }
-    reset = t113_panel_reset_problem(p, now);
+    reset = s->nv3049_contract ? t113_nv3049_reset_problem(p, now) :
+                                t113_panel_reset_problem(p, now);
     if (reset) {
         return reset;
     }
@@ -504,14 +525,14 @@ static const char *t113_panel_status(T113State *s)
         }
     }
     /* BASIC_CTL.VIDEO_BURST, loop N1 and packed RGB888 pixel header. */
-    if ((r[0x0c / 4] & 1) || ((r[0x44 / 4] >> 16) & 0xfff) !=
-        F012_TJC_DSI_LOOP_N1) {
+    if (!s->nv3049_contract && ((r[0x0c / 4] & 1) || ((r[0x44 / 4] >> 16) & 0xfff) !=
+        F012_TJC_DSI_LOOP_N1)) {
         return "dsi-video-burst-or-loop-timing";
     }
     if ((r[0x90 / 4] & 0x3f) != F012_TJC_DSI_PIXEL_DT ||
         ((r[0x90 / 4] >> 8) & 0xffff) != F012_TJC_DSI_PIXEL_WC ||
         (r[DSI_SIZE1 / 4] & 0xfff) != F012_TJC_Y ||
-        ((r[DSI_SIZE1 / 4] >> 16) & 0xfff) != F012_TJC_DSI_VTOTAL) {
+        (!s->nv3049_contract && ((r[DSI_SIZE1 / 4] >> 16) & 0xfff) != F012_TJC_DSI_VTOTAL)) {
         return "dsi-video-packet-or-geometry";
     }
     return "ready";
@@ -526,6 +547,13 @@ static void t113_dsi_start(T113State *s)
 
     if ((jump & 0xf) != 4) {
         if (s->panel_contract && t113_dsi_video(s) && !s->panel_state.fault) {
+            if (s->nv3049_contract) {
+                fprintf(stderr, "NV3049 TRACE video now=%" PRId64
+                        " expected=%" PRId64 " burst=%u loop-n1=%u\n",
+                        qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL),
+                        s->panel_state.scanout_at, r[0x0c / 4] & 1,
+                        (r[0x44 / 4] >> 16) & 0xfff);
+            }
             if (!s->panel_state.display_on) {
                 s->panel_state.fault = "dsi-video-start-before-display-on";
             } else if (qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1 <
@@ -1113,11 +1141,16 @@ static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         bool high, out;
 
         out = t113_pin_output(s, F012_TJC_PRIMARY_PIN, &high);
-        t113_panel_reset_pin(p, &p->primary, out, high, now,
-                             F012_TJC_PRIMARY_HIGH_MS, F012_TJC_PRIMARY_LOW_MS);
+        if (s->nv3049_contract) {
+            t113_nv3049_primary(p, out, high, now);
+        } else {
+            t113_panel_reset_pin(p, &p->primary, out, high, now,
+                                 F012_TJC_PRIMARY_HIGH_MS, F012_TJC_PRIMARY_LOW_MS);
+        }
         out = t113_pin_output(s, F012_TJC_SECONDARY_PIN, &high);
         t113_panel_reset_pin(p, &p->secondary, out, high, now,
-                             F012_TJC_SECONDARY_HIGH_MS, F012_TJC_SECONDARY_LOW_MS);
+                             s->nv3049_contract ? NV3049_SECONDARY_HIGH_MS : F012_TJC_SECONDARY_HIGH_MS,
+                             s->nv3049_contract ? NV3049_SECONDARY_LOW_MS : F012_TJC_SECONDARY_LOW_MS);
         t113_goodix_pins(s);
     }
     if (addr / 0x30 == BUZZER_PIN / 32) {
@@ -2874,16 +2907,20 @@ static void t113_set_panel(Object *obj, const char *value, Error **errp)
 
 static char *t113_get_panel_contract(Object *obj, Error **errp)
 {
-    return g_strdup(T113_MACHINE(obj)->panel_contract ? F012_TJC_PROFILE : "none");
+    T113State *s = T113_MACHINE(obj);
+    return g_strdup(s->nv3049_contract ? NV3049_PROFILE :
+                    s->panel_contract ? F012_TJC_PROFILE : "none");
 }
 
 static void t113_set_panel_contract(Object *obj, const char *value, Error **errp)
 {
-    if (strcmp(value, "none") && strcmp(value, F012_TJC_PROFILE)) {
-        error_setg(errp, "panel-contract: none or " F012_TJC_PROFILE);
+    if (strcmp(value, "none") && strcmp(value, F012_TJC_PROFILE) &&
+        strcmp(value, NV3049_PROFILE)) {
+        error_setg(errp, "panel-contract: none, " F012_TJC_PROFILE " or " NV3049_PROFILE);
         return;
     }
     T113_MACHINE(obj)->panel_contract = strcmp(value, "none") != 0;
+    T113_MACHINE(obj)->nv3049_contract = !strcmp(value, NV3049_PROFILE);
 }
 
 static char *t113_get_panel_contract_status(Object *obj, Error **errp)

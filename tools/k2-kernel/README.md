@@ -139,3 +139,22 @@ devices check port/driver enumeration only, not exact camera identities or
 capture rates. Retain TLSC6x as untested until evidence establishes a fitted
 controller and matching supported model/driver. Never promote results
 automatically to confirmed fixtures.
+
+### Provisional NV3049 DSI stock-equivalence contract
+
+The individual NV3049 panel model uses the shared C10 routing hypothesis and
+its own independently extracted [stock protocol evidence](../../qemu/hw/arm/fixtures/provisional/f012-f021-nv3049-evidence.md).
+Run the real kernel with the expected Base or Pro model:
+
+```sh
+python3 tools/k2-kernel/nv3049-contract.py \
+  "$SCRIBBLER_WORK/build-arm/qemu-system-arm" candidate.img nv3049-results --model k2
+```
+
+This defaults to requiring five modeled visible targets and five independent
+Goodix events. The original diagnostic kernel is already known to reject the
+strict stock wait; the hosted historical job asserts that rejection explicitly.
+It does **not** imply physical optical qualification or successful NV3049
+initialization. The F012 TJC fixture remains separate. Reproduce the host
+replay by supplying the verified original official OTA (or `--fetch`) to
+`tools/k2-kernel/test-nv3049-stock.py`.

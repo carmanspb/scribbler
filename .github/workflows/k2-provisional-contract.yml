@@ -56,8 +56,23 @@ jobs:
         run: |
           python3 tools/k2-kernel/provisional.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/provisional-results" --base-shared-optical
+      - name: Replay independent stock NV3049 command and negative controls
+        run: python3 tools/k2-kernel/test-nv3049-stock.py "$RUNNER_TEMP/nv3049-stock.img" --fetch
+      - name: Record known NV3049 stock-equivalence rejection (not a compatibility pass)
+        run: |
+          for model in k2-pro k2; do
+            python3 tools/k2-kernel/nv3049-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/nv3049-$model" \
+              --model "$model" --expect black --expect-reason dsi-video-start-before-display-settle
+          done
+          python3 tools/k2-kernel/nv3049-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/nv3049-wrong-driver" \
+            --model k2-pro --wrong-panel --expect black --expect-reason nv3049-command-packet-length
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: provisional-kernel-evidence
-          path: ${{ runner.temp }}/provisional-results/
+          path: |
+            ${{ runner.temp }}/provisional-results/
+            ${{ runner.temp }}/nv3049-*/serial.log
+            ${{ runner.temp }}/nv3049-*/result.json
