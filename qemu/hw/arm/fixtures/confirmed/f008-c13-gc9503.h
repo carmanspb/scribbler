@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef F008_C13_GC9503_H
+#define F008_C13_GC9503_H
+#define F008_GC9503_PROFILE "f008-c13-gc9503-goodix"
+#define F008_GC9503_X 480
+#define F008_GC9503_Y 800
+#define F008_GC9503_RESET (4 * 32 + 13)
+#define F008_GC9503_CLOCK (1 * 32 + 11)
+#define F008_GC9503_DATA (1 * 32 + 10)
+#define F008_GC9503_CS (1 * 32 + 12)
+#define F008_GC9503_RESET_HIGH_MS 50
+#define F008_GC9503_RESET_LOW_MS 50
+#define F008_GC9503_RESET_FINAL_MS 150
+#define F008_GC9503_WAKE_MS 120
+#define F008_GC9503_FORMAT 0x60
+#endif
