@@ -13,8 +13,8 @@
   review, and recorded evidence. Never regenerate or promote automatically.
 
 Share device-model code where the wiring/protocol is common; keep board,
-selector, firmware and capability evidence identities distinct. Only the F012
-TJC display and Goodix capability is currently in `confirmed/`. There is no
+selector, firmware and capability evidence identities distinct. The F012 TJC and F008 GC9503 display and Goodix capabilities are in
+`confirmed/` as independent fixtures. There is no
 claim that all nominally compatible variants will work on physical hardware.
 
 ## Capability profile schema (version 1)
