@@ -87,6 +87,7 @@ int main(void)
         return 1;
     setbuf(stdout, NULL);
     sleep(2);
+    inspect("/sys/firmware/devicetree/base/compatible");
     inspect("/sys/bus/sdio/devices/*/modalias");
     inspect("/sys/block/mmcblk*/size");
     inspect("/sys/class/net/eth*/ifindex");
