@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef T113_GC9503_H
 #define T113_GC9503_H
-#include "t113_k2_panel.h"
+#include "t113_plus_rgb.h"
 #include "fixtures/confirmed/f008-c13-gc9503.h"
 
 /* The fitted GC9503 is a 9-bit SPI peripheral driving a parallel RGB
@@ -10,8 +10,9 @@
  * toggles CS on each word, so preserve the command across CS boundaries. */
 typedef struct T113GC9503 {
     T113PanelState reset;
-    bool observed, selected, clock, command_valid;
-    unsigned bits, word, count, gamma;
+    T113PlusRGBBus bus;
+    bool command_valid;
+    unsigned count, gamma;
     uint8_t cmd, params[65];
     bool format, unlocked, power, awake, display;
     int64_t wake_at;
@@ -104,38 +105,19 @@ static inline void t113_gc9503_observe(T113GC9503 *g,
         t113_gc9503_clear(g);
         return;
     }
-    if (!bus_out) {
-        g->observed = false;
-        return;
-    }
-    if (!g->observed) {
-        g->observed = true;
-        g->clock = clock;
-        g->selected = !cs_high;
-        return;
-    }
-    if (cs_high) {
-        if (g->selected && g->bits) {
-            g->fault = "rgb-incomplete-spi-word";
-        }
-        g->selected = false;
-        g->bits = g->word = 0;
-    } else if (!g->selected) {
-        g->selected = true;
-        g->bits = g->word = 0;
-    } else if (!g->clock && clock) {
-        g->word = (g->word << 1) | data;
-        if (++g->bits == 9) {
-            if (!t113_panel_waited(now, g->reset.primary.at,
-                                   F008_GC9503_RESET_FINAL_MS)) {
-                g->fault = "rgb-command-before-reset-settle";
-            } else {
-                t113_gc9503_word(g, g->word, now);
-            }
-            g->bits = g->word = 0;
+    unsigned word;
+    T113PlusRGBEvent event = t113_plus_rgb_bus(&g->bus, bus_out,
+                                               cs_high, clock, data, &word);
+    if (event == RGB_BUS_SHORT) {
+        g->fault = "rgb-incomplete-spi-word";
+    } else if (event == RGB_BUS_WORD) {
+        if (!t113_panel_waited(now, g->reset.primary.at,
+                               F008_GC9503_RESET_FINAL_MS)) {
+            g->fault = "rgb-command-before-reset-settle";
+        } else {
+            t113_gc9503_word(g, word, now);
         }
     }
-    g->clock = clock;
 }
 
 static inline const char *t113_gc9503_status(T113GC9503 *g)
@@ -146,7 +128,7 @@ static inline const char *t113_gc9503_status(T113GC9503 *g)
     if (g->fault) {
         return g->fault;
     }
-    if (!g->observed || !g->command_valid) {
+    if (!g->bus.observed || !g->command_valid) {
         return "rgb-no-spi-command";
     }
     return g->display ? "ready" : "rgb-display-off";

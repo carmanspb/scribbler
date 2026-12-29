@@ -30,7 +30,18 @@ def profiles():
         if not doc['capabilities'] or not doc['not_qualified_by_this_fixture']:
             raise ValueError(f'missing capability scope {identity}')
         guest = doc.get('guest')
-        if guest:
+        if guest and guest.get('contract') == 'st7701-rgb':
+            variant = guest['variant']
+            if (variant not in ('dc', 'tjc', 'lc', 'lc6')
+                    or identity != f'f008-st7701-spi-{variant}'
+                    or doc['printer']['factory_model'] != 'F008'
+                    or guest['panel'] != doc['panel_selector']
+                    or guest['panel'] != check.PLUS[('dc', 'tjc', 'lc', 'lc6').index(variant) + 1]
+                    or guest['base_kernel'] is not False):
+                raise ValueError(f'invalid strict RGB guest {identity}')
+        elif guest:
+            if 'contract' in guest:
+                raise ValueError(f'unknown guest contract {identity}')
             board, panel, radio = (guest[key] for key in ('board', 'panel', 'radio'))
             if board not in (*hardware.PLUS, hardware.PRO, *hardware.BASE):
                 raise ValueError(f'unknown board {identity}')
@@ -43,12 +54,30 @@ def profiles():
         yield doc
 
 
-def test_case(root, qemu, logs, doc):
+def test_case(root, qemu, logs, doc, *, image=None):
     identity = doc['fixture_id']
     guest = doc.get('guest')
     if not guest:
         return dict(fixture_id=identity, status='NOT TESTED',
                     reason=doc['contract']['required_candidate_gate'])
+    if guest.get('contract') == 'st7701-rgb':
+        spec = importlib.util.spec_from_file_location('st7701_rgb_contract', HERE / 'st7701-rgb-contract.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        out = logs / identity
+        try:
+            passed = module.run(qemu, image, out, guest['variant'])
+            result = json.loads((out / 'result.json').read_text())
+            row = dict(fixture_id=identity, status='PASS (emulated)' if passed else 'FAIL',
+                       selected_model=result['boot_model'], panel=guest['panel'],
+                       visible_targets=result['visible_targets'], goodix_events=result['goodix_events'],
+                       panel_states=result['panel_states'], kernel_errors=result['kernel_errors'],
+                       errors=[] if passed else ['strict optical contract failed; see receipt'],
+                       log=f'{identity}/serial.log', receipt=f'{identity}/result.json')
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            row = dict(fixture_id=identity, status='FAIL', errors=[str(exc)])
+        print(identity, row['status'], row['errors'], flush=True)
+        return row
     board, panel, radio = (guest[key] for key in ('board', 'panel', 'radio'))
     parts = hardware.devices(board, guest['motor'], guest['rfid'], guest['cfs'])
     options = dict(base_kernel=guest['base_kernel'], cameras=guest['cameras'])
@@ -119,7 +148,7 @@ def main():
         (root / 'z').write_bytes(check.payload(args.image.read_bytes()))
         with ThreadPoolExecutor(args.jobs) as pool:
             rows = list(pool.map(lambda doc: test_case(root, args.qemu.resolve(),
-                                                        args.logs.resolve(), doc), docs))
+                                                        args.logs.resolve(), doc, image=args.image.resolve()), docs))
     optical = shared_base_optical(args.qemu.resolve(), args.image.resolve(), args.logs.resolve()) if args.base_shared_optical else None
     result = dict(image_sha256=digest, qemu_sha256=qemu_digest, cases=rows,
                   base_shared_optical=optical)

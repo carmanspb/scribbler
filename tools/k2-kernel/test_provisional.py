@@ -15,11 +15,19 @@ class Provisional(unittest.TestCase):
             required = {'st7701_9bit_spi_'+suffix+'_480_800'
                         for suffix in ('tjc', 'tjc_lc', 'tjc_lc6')}
             actual = {r['guest']['panel'] for r in plus
-                      if r.get('guest') and r['printer']['board'] == board}
+                      if r.get('guest') and r['printer'].get('board') == board}
             self.assertTrue(required <= actual)
         base = [r for r in rows if r.get('guest') and r['guest']['base_kernel']]
         self.assertEqual({r['printer']['hardware_structure'] for r in base}, {'0', '1'})
         self.assertTrue(all(r['guest']['board'] in hardware.BASE for r in base))
+
+    def test_strict_rgb_profiles_are_discovered(self):
+        rows = {r['fixture_id']: r for r in provisional.profiles()}
+        for variant in ('dc', 'tjc', 'lc', 'lc6'):
+            row = rows[f'f008-st7701-spi-{variant}']
+            self.assertEqual(row['guest']['contract'], 'st7701-rgb')
+            self.assertEqual(row['guest']['variant'], variant)
+            self.assertEqual(row['guest']['panel'], row['panel_selector'])
 
     def test_unbound_tls_is_explicitly_untested(self):
         row = next(r for r in provisional.profiles() if 'tlsc6x' in r['fixture_id'])

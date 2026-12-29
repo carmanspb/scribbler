@@ -97,6 +97,35 @@ jobs:
           python3 tools/k2-kernel/storage-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/storage-inputs" "$RUNNER_TEMP/storage" --fetch \
             --reuse-stock "$RUNNER_TEMP/ap6256-inputs/stock.squashfs"
+      - name: Provisional F008 four stock-derived SPI/RGB contracts
+        run: |
+          for variant in tjc lc lc6 dc; do
+            python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-visible-$variant" --variant "$variant"
+          done
+      - name: Provisional F008 DC detects historical initialization order
+        run: |
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/spi-old-dc" --variant dc \
+            --expect rgb-scanout-before-init-settle
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/spi-wrong-dc" --variant dc \
+            --guest-variant lc --expect st7701-wrong-command-or-parameter
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/spi-reset-dc" --variant dc \
+            --expect rgb-reset-incomplete
+      - name: Provisional F008 detects backlight before gated scanout
+        run: |
+          for gate in module bus reset; do
+            python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-clock-$gate" --variant dc \
+              --clock-gate-negative "$gate" --expect rgb-backlight-before-scanout-settle
+          done
+      - name: Provisional F008 detects software reset after initialization
+        run: |
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-software-reset" --variant dc \
+            --software-reset-negative --expect st7701-software-reset-after-init
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -118,3 +147,9 @@ jobs:
             ${{ runner.temp }}/storage/*/diagnostic.log
             ${{ runner.temp }}/storage/*/evidence.log
             ${{ runner.temp }}/storage/*/result.json
+            ${{ runner.temp }}/spi-visible-*/
+            ${{ runner.temp }}/spi-old-dc/
+            ${{ runner.temp }}/spi-wrong-dc/
+            ${{ runner.temp }}/spi-reset-dc/
+            ${{ runner.temp }}/spi-clock-*/
+            ${{ runner.temp }}/spi-software-reset/
