@@ -7,6 +7,10 @@
 #include <sys/mount.h>
 #include <unistd.h>
 
+#ifndef K2_STORAGE_PARTITIONS
+#define K2_STORAGE_PARTITIONS 14
+#endif
+
 static int line(const char *path, char *buf, size_t len)
 {
     FILE *f = fopen(path, "r");
@@ -63,12 +67,14 @@ int main(void)
         perror("mount sysfs");
         goto failure;
     }
-    char sectors[32];
+    char sectors[32], last_partition[96];
+    snprintf(last_partition, sizeof(last_partition),
+             "/sys/class/block/mmcblk0p%u/uevent", K2_STORAGE_PARTITIONS);
     for (unsigned attempt = 0; attempt < 100; attempt++) {
         if (!line("/sys/class/block/mmcblk0/size", sectors, sizeof(sectors))
-            && !access("/sys/class/block/mmcblk0p14/uevent", R_OK)) {
+            && !access(last_partition, R_OK)) {
             printf("K2_STORAGE capacity=%s\n", sectors);
-            for (unsigned i = 1; i <= 14; i++) {
+            for (unsigned i = 1; i <= K2_STORAGE_PARTITIONS; i++) {
                 if (partition(i)) {
                     goto failure;
                 }

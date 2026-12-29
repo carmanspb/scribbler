@@ -97,6 +97,10 @@ jobs:
           python3 tools/k2-kernel/storage-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/storage-inputs" "$RUNNER_TEMP/storage" --fetch \
             --reuse-stock "$RUNNER_TEMP/ap6256-inputs/stock.squashfs"
+      - name: Provisional Pro/Base slot geometry and read-only UDISK
+        run: |
+          python3 tools/k2-kernel/provisional-storage-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/aic-inputs" "$RUNNER_TEMP/provisional-storage" --fetch-base
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -118,3 +122,7 @@ jobs:
             ${{ runner.temp }}/storage/*/diagnostic.log
             ${{ runner.temp }}/storage/*/evidence.log
             ${{ runner.temp }}/storage/*/result.json
+            ${{ runner.temp }}/provisional-storage/*/geometry.log
+            ${{ runner.temp }}/provisional-storage/*/diagnostic.log
+            ${{ runner.temp }}/provisional-storage/*/evidence.log
+            ${{ runner.temp }}/provisional-storage/*/result.json
