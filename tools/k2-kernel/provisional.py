@@ -7,6 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 
@@ -15,6 +16,15 @@ import hardware
 
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE.parents[1] / 'qemu/hw/arm/fixtures/provisional'
+STORAGE_RUNNER = 'tools/k2-kernel/provisional-storage-contract.py'
+
+
+def is_storage(doc):
+    return doc.get('contract', {}).get('guest_test') == STORAGE_RUNNER
+
+
+def storage_runner():
+    return runpy.run_path(str(HERE/'provisional-storage-contract.py'))
 
 
 def profiles():
@@ -30,6 +40,9 @@ def profiles():
         if not doc['capabilities'] or not doc['not_qualified_by_this_fixture']:
             raise ValueError(f'missing capability scope {identity}')
         guest = doc.get('guest')
+        if is_storage(doc):
+            if guest or doc.get('model') not in ('k2-pro', 'k2'):
+                raise ValueError(f'invalid storage contract {identity}')
         if guest:
             board, panel, radio = (guest[key] for key in ('board', 'panel', 'radio'))
             if board not in (*hardware.PLUS, hardware.PRO, *hardware.BASE):
@@ -43,7 +56,31 @@ def profiles():
         yield doc
 
 
-def test_case(root, qemu, logs, doc):
+def storage_case(qemu, logs, doc, inputs, candidate):
+    identity = doc['fixture_id']
+    out = logs/identity
+    out.mkdir()
+    try:
+        rows = storage_runner()['run_profile'](qemu, inputs, out, doc, candidate)
+        expected = {'clean': 'mounted-read-only', 'wrong-slot': 'not-run-invalid-slot-geometry',
+                    'duplicate-label': 'read-only-mount-failed'}
+        if (len(rows) != len(expected) or {r['case']: r['udisk'] for r in rows} != expected
+                or not all(r['read_only_ranges_unchanged'] for r in rows)):
+            raise RuntimeError('incomplete or invalid actual storage case results')
+        result = dict(fixture_id=identity, status='PASS (emulated)',
+                      selected_model=[doc['model']], storage_subcases=rows,
+                      storage_image_sha256=rows[0]['image_sha256'],
+                      physical_scope='qualified slots; remainder synthetic',
+                      log=identity)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        result = dict(fixture_id=identity, status='FAIL', error=str(exc), log=identity)
+    print(identity, result['status'], flush=True)
+    return result
+
+
+def test_case(root, qemu, logs, doc, *, storage_inputs=None, storage_candidate=None):
+    if is_storage(doc):
+        return storage_case(qemu, logs, doc, storage_inputs, storage_candidate)
     identity = doc['fixture_id']
     guest = doc.get('guest')
     if not guest:
@@ -100,12 +137,32 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--fixture', action='append')
     parser.add_argument('--base-shared-optical', action='store_true')
+    parser.add_argument('--storage-inputs', type=Path,
+                        help='pinned Pro/Base stock and historical diagnostic artifacts')
+    parser.add_argument('--fetch-storage-inputs', action='store_true',
+                        help='fetch pinned inputs into a new directory, or add missing Base stock')
+    parser.add_argument('--storage-candidate-rootfs', type=Path,
+                        help='instead of pinned historical storage images, use image and this diagnostic rootfs')
+    parser.add_argument('--storage-candidate-version',
+                        help='exact candidate kernel version, required with --storage-candidate-rootfs')
     args = parser.parse_args()
     docs = list(profiles())
     if args.fixture:
         if set(args.fixture) - {p['fixture_id'] for p in docs}:
             parser.error('unknown fixture')
         docs = [p for p in docs if p['fixture_id'] in args.fixture]
+    storage_selected = any(is_storage(doc) for doc in docs)
+    if storage_selected and args.storage_inputs is None:
+        parser.error('storage fixtures require --storage-inputs (and --fetch-storage-inputs for fresh inputs)')
+    if bool(args.storage_candidate_rootfs) != bool(args.storage_candidate_version):
+        parser.error('both storage candidate options are required together')
+    if args.fetch_storage_inputs and args.storage_inputs is None:
+        parser.error('--fetch-storage-inputs requires --storage-inputs')
+    if storage_selected and args.fetch_storage_inputs:
+        storage_runner()['fetch_inputs'](args.storage_inputs)
+    candidate = (args.image, args.storage_candidate_rootfs, args.storage_candidate_version)
+    if not all(candidate):
+        candidate = None
     args.logs.mkdir(parents=True)
     for board in hardware.BASE:
         if any((p.get('guest') or {}).get('board') == board for p in docs):
@@ -115,20 +172,28 @@ def main():
     qemu_digest = hashlib.sha256(args.qemu.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        hardware.initramfs(root)
-        (root / 'z').write_bytes(check.payload(args.image.read_bytes()))
+        if any(doc.get('guest') for doc in docs):
+            hardware.initramfs(root)
+            (root / 'z').write_bytes(check.payload(args.image.read_bytes()))
         with ThreadPoolExecutor(args.jobs) as pool:
             rows = list(pool.map(lambda doc: test_case(root, args.qemu.resolve(),
-                                                        args.logs.resolve(), doc), docs))
+                                                        args.logs.resolve(), doc,
+                                                        storage_inputs=args.storage_inputs,
+                                                        storage_candidate=candidate), docs))
     optical = shared_base_optical(args.qemu.resolve(), args.image.resolve(), args.logs.resolve()) if args.base_shared_optical else None
     result = dict(image_sha256=digest, qemu_sha256=qemu_digest, cases=rows,
                   base_shared_optical=optical)
     (args.logs / 'provisional.json').write_text(json.dumps(result, indent=2) + '\n')
-    lines = ['# Provisional ARM guest results', '', f'Image SHA-256: `{digest}`', '',
+    lines = ['# Provisional ARM guest results', '', f'Shared guest image SHA-256: `{digest}`', '',
              'No result establishes physical compatibility. Board labels distinguish evidence, not emulated PCB detection.', '',
              '| Fixture | Selected kernel model | Result |', '|---|---|---|']
     for row in rows:
         lines.append(f"| {row['fixture_id']} | {', '.join(row.get('selected_model', [])) or '—'} | {row['status']} |")
+    for row in rows:
+        if 'storage_subcases' in row:
+            lines.append(f"\nStorage {row['fixture_id']} diagnostic image: `{row['storage_image_sha256']}`.")
+            lines.extend(f"- {case['case']}: {case['udisk']}; protected ranges unchanged."
+                         for case in row['storage_subcases'])
     if optical:
         lines.append(f"\nShared F012 TJC model on actual Base K2 DT: {optical['status']}. Structures share the DT; no Z switch, heater, or physical panel is tested.")
     (args.logs / 'provisional.md').write_text('\n'.join(lines) + '\n')

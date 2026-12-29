@@ -50,3 +50,18 @@ qualification requires actual read-only owner sysfs `partition`, `start`,
 `size`, `dev`, and `PARTNAME` for each `/sys/class/block/mmcblk0p*` plus
 whole-disk size and logical block size. No raw blocks, identifiers,
 credentials, or personal disk contents required.
+
+Run both storage capability profiles through the normal provisional audit:
+
+```sh
+python3 tools/k2-kernel/provisional.py "$qemu" "$shared_image" "$logs" \
+  --fixture f012-dv4032-provisional-storage \
+  --fixture f021-dg4008-provisional-storage \
+  --storage-inputs "$inputs" --fetch-storage-inputs
+```
+
+Omit the fetch flag when reusing the pinned stock and historical diagnostic
+inputs. Separate per-profile receipts record actual kernel and diagnostic
+rootfs hashes and all three scoped cases. The shared image is not used for
+storage unless an explicit candidate diagnostic rootfs and version are
+selected. No physical qualification is implied.

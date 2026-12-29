@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+import tempfile
 from unittest import mock
 
 import hardware
@@ -27,6 +29,43 @@ class Provisional(unittest.TestCase):
         with mock.patch.object(hardware, 'run', side_effect=AssertionError):
             result = provisional.test_case(None, None, None, row)
         self.assertEqual(result['status'], 'NOT TESTED')
+
+    def test_storage_profiles_discovered_and_executed_by_dispatch(self):
+        rows = [row for row in provisional.profiles() if provisional.is_storage(row)]
+        self.assertEqual({row['fixture_id'] for row in rows}, {
+            'f012-dv4032-provisional-storage', 'f021-dg4008-provisional-storage'})
+        self.assertEqual({row['model'] for row in rows}, {'k2-pro', 'k2'})
+        for row in rows:
+            self.assertIn('hardware_structure', row['printer'])
+            self.assertIn('report', row['physical_evidence'])
+            self.assertIn('limits', row['physical_evidence'])
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            for row in rows:
+                cases = [{'case': case, 'udisk': status, 'image_sha256': 'test',
+                          'read_only_ranges_unchanged': True}
+                         for case, status in (('clean', 'mounted-read-only'),
+                             ('wrong-slot', 'not-run-invalid-slot-geometry'),
+                             ('duplicate-label', 'read-only-mount-failed'))]
+                with mock.patch.object(provisional, 'storage_runner', return_value={
+                    'run_profile': mock.Mock(return_value=cases)}) as factory:
+                    result = provisional.test_case(None, 'qemu', logs, row,
+                                                   storage_inputs='inputs')
+                self.assertEqual(result['status'], 'PASS (emulated)')
+                run = factory.return_value['run_profile']
+                run.assert_called_once_with('qemu', 'inputs', logs/row['fixture_id'], row, None)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(provisional, 'storage_runner', return_value={
+                    'run_profile': mock.Mock(return_value=cases[:1])}):
+                result = provisional.test_case(None, 'qemu', Path(tmp), rows[0],
+                                               storage_inputs='inputs')
+            self.assertEqual(result['status'], 'FAIL')
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(provisional, 'storage_runner', return_value={
+                    'run_profile': mock.Mock(side_effect=RuntimeError('guest rejected'))}):
+                result = provisional.test_case(None, 'qemu', Path(tmp), rows[0],
+                                               storage_inputs='inputs')
+            self.assertEqual(result['status'], 'FAIL')
 
     def test_wrong_base_model_cannot_pass(self):
         panel = 'st7701_9bit_mipi_tjc_480_800'

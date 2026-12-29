@@ -19,8 +19,9 @@ SLOTS = {'bootA': (4, 94208, 32768), 'bootB': (5, 126976, 32768),
 PANEL = 'st7701_9bit_mipi_tjc_480_800'
 MACHINE = ('creality-t113,screen=480x800,panel=dsi,touch-twi=2,'
            'wifi=none,backlight=5:PF0:low')
-PROFILES = {'k2-pro': 'f012-dv4032-provisional-storage.json',
-            'k2': 'f021-dg4008-provisional-storage.json'}
+CASES = ('clean', 'wrong-slot', 'duplicate-label')
+PROFILES = {'k2-pro': 'f012-dv4032-provisional-storage-profile.json',
+            'k2': 'f021-dg4008-provisional-storage-profile.json'}
 
 
 def digest(data):
@@ -112,6 +113,37 @@ def run(qemu, row, image, stock, trial, version, model, profile, case):
     (row/'result.json').write_text(json.dumps(result, indent=2)+'\n')
     disk.unlink()
     print(model, case, result['udisk'], 'protected ranges unchanged', flush=True)
+    return result
+
+
+def fetch_base(inputs):
+    base = json.loads((FIXTURES/PROFILES['k2']).read_text())
+    target = inputs/base['stock_file']
+    if not target.exists():
+        ota = storage._common.download(base['stock_url'], base['stock_archive_sha256'], 256*1024*1024)
+        root = subprocess.run(['cpio', '-i', '--to-stdout', 'rootfs'], input=ota,
+                              stdout=subprocess.PIPE, check=True).stdout
+        target.write_bytes(storage._common.verify(root, base['stock_sha256']))
+
+
+def fetch_inputs(inputs):
+    if not inputs.exists():
+        storage._common.fetch(inputs)
+    fetch_base(inputs)
+
+
+def run_profile(qemu, inputs, logs, profile, candidate=None, cases=CASES):
+    model = profile['model']
+    stock = storage._common.verify((inputs/profile['stock_file']).read_bytes(), profile['stock_sha256'])
+    if candidate is not None:
+        image, trial, version = candidate
+        image, trial = image.read_bytes(), trial.read_bytes()
+    else:
+        version = profile['trial']['version']
+        image = storage._common.verify((inputs/(version+'.img')).read_bytes(), profile['trial']['image_sha256'])
+        trial = storage._common.verify((inputs/(version+'.squashfs')).read_bytes(), profile['trial']['rootfs_sha256'])
+    return [run(qemu, logs/(model+'-'+case), image, stock, trial, version, model, profile, case)
+            for case in cases]
 
 
 def main():
@@ -130,25 +162,12 @@ def main():
     if any(candidate) and not all(candidate):
         p.error('all three candidate inputs required')
     if args.fetch_base:
-        base = json.loads((FIXTURES/PROFILES['k2']).read_text())
-        target = args.inputs/base['stock_file']
-        if not target.exists():
-            ota = storage._common.download(base['stock_url'], base['stock_archive_sha256'], 256*1024*1024)
-            root = subprocess.run(['cpio', '-i', '--to-stdout', 'rootfs'], input=ota,
-                                  stdout=subprocess.PIPE, check=True).stdout
-            target.write_bytes(storage._common.verify(root, base['stock_sha256']))
+        fetch_base(args.inputs)
     args.logs.mkdir(parents=True, exist_ok=False)
     for model in args.model or PROFILES:
         profile = json.loads((FIXTURES/PROFILES[model]).read_text())
-        stock = storage._common.verify((args.inputs/profile['stock_file']).read_bytes(), profile['stock_sha256'])
-        if all(candidate):
-            image, trial, version = args.candidate_image.read_bytes(), args.candidate_rootfs.read_bytes(), args.candidate_version
-        else:
-            version = profile['trial']['version']
-            image = storage._common.verify((args.inputs/(version+'.img')).read_bytes(), profile['trial']['image_sha256'])
-            trial = storage._common.verify((args.inputs/(version+'.squashfs')).read_bytes(), profile['trial']['rootfs_sha256'])
-        for case in args.case or ('clean','wrong-slot','duplicate-label'):
-            run(args.qemu.resolve(), args.logs/(model+'-'+case), image, stock, trial, version, model, profile, case)
+        run_profile(args.qemu.resolve(), args.inputs, args.logs, profile,
+                    candidate if all(candidate) else None, args.case or CASES)
 
 
 if __name__ == '__main__':

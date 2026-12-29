@@ -42,7 +42,7 @@ jobs:
             python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
             libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
             libepoxy-dev libdrm-dev gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
-            cpio device-tree-compiler
+            cpio device-tree-compiler fdisk e2fsprogs squashfs-tools
       - name: Evidence scope and selector tests
         run: python3 -m unittest discover -s tools/k2-kernel -v
       - name: Fetch pinned QEMU source and build real ARM machine
@@ -55,7 +55,8 @@ jobs:
       - name: Explicit provisional fixtures on public kernel
         run: |
           python3 tools/k2-kernel/provisional.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
-            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/provisional-results" --base-shared-optical
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/provisional-results" --base-shared-optical \
+            --storage-inputs "$RUNNER_TEMP/provisional-storage-inputs" --fetch-storage-inputs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
