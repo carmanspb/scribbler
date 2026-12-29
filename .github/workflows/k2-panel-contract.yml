@@ -80,6 +80,23 @@ jobs:
             "$RUNNER_TEMP/plus-clock.img" "$RUNNER_TEMP/plus-clock" --expect rgb-no-spi-command
           python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/plus-reset" --expect rgb-reset-incomplete
+      - name: Provisional F008 four stock-derived SPI/RGB contracts
+        run: |
+          for variant in tjc lc lc6 dc; do
+            python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-visible-$variant" --variant "$variant"
+          done
+      - name: Provisional F008 DC detects historical initialization order
+        run: |
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/spi-old-dc" --variant dc \
+            --expect rgb-scanout-before-init-settle
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/spi-wrong-dc" --variant dc \
+            --guest-variant lc --expect st7701-wrong-command-or-parameter
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/spi-reset-dc" --variant dc \
+            --expect rgb-reset-incomplete
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -91,3 +108,7 @@ jobs:
             ${{ runner.temp }}/plus-visible/
             ${{ runner.temp }}/plus-clock/
             ${{ runner.temp }}/plus-reset/
+            ${{ runner.temp }}/spi-visible-*/
+            ${{ runner.temp }}/spi-old-dc/
+            ${{ runner.temp }}/spi-wrong-dc/
+            ${{ runner.temp }}/spi-reset-dc/

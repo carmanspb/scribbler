@@ -13,6 +13,7 @@
 #include "qemu/osdep.h"
 #include "t113_k2_panel.h"
 #include "t113_gc9503.h"
+#include "t113_st7701_rgb.h"
 #include "qemu/units.h"
 #include "qemu/error-report.h"
 #include "qemu/log.h"
@@ -181,6 +182,8 @@ struct T113State {
     bool panel_contract;                /* opt-in confirmed panel behavioral model */
     bool panel_gc9503;
     T113GC9503 gc9503;
+    const T113ST7701Profile *panel_st7701;
+    T113ST7701RGB st7701;
     T113PanelState panel_state;
     /* Independently model GT911 address selection on PE14/PE15. */
     T113GoodixState goodix_state;
@@ -328,11 +331,14 @@ static uint64_t t113_tcon_read(void *opaque, hwaddr addr, unsigned size)
     return s->tcon_regs[addr / 4];
 }
 
+static void t113_plus_rgb_lifecycle(T113State *s);
+
 static void t113_tcon_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
 {
     T113State *s = opaque;
 
     s->tcon_regs[addr / 4] = value;
+    t113_plus_rgb_lifecycle(s);
     if (addr == TCON_GINT0) {
         t113_lcd_irq(s);
     }
@@ -483,10 +489,20 @@ static const char *t113_panel_status(T113State *s)
     if (!s->panel_contract) {
         return "permissive";
     }
-    if (s->panel_gc9503) {
-        const char *state = t113_gc9503_status(&s->gc9503);
+    if (s->panel_gc9503 || s->panel_st7701) {
+        const char *state = s->panel_st7701 ?
+            t113_st7701_status(&s->st7701, s->panel_st7701) :
+            t113_gc9503_status(&s->gc9503);
         if (strcmp(state, "ready")) {
             return state;
+        }
+        /* D1/T113 TCON-LCD0 module clock, bus gate and reset release.
+         * These register signals are modeled; analog clock quality is not. */
+        if (s->panel_st7701 &&
+            (!(s->ccu_regs[0xb60 / 4] & BIT(31)) ||
+             (s->ccu_regs[0xb7c / 4] & (BIT(0) | BIT(16))) !=
+                 (BIT(0) | BIT(16)))) {
+            return "rgb-clock-or-reset-disabled";
         }
         if (!(s->tcon_regs[TCON_GCTL / 4] & BIT(31)) ||
             !(s->tcon_regs[(TCON_LCD + 0x40) / 4] & BIT(31))) {
@@ -550,7 +566,7 @@ static void t113_dsi_start(T113State *s)
     bool turn = ((jump >> 16) & 0xf) == 7 && ((jump >> 28) & 0xf) == 1;
 
     if ((jump & 0xf) != 4) {
-        if (s->panel_contract && !s->panel_gc9503 &&
+        if (s->panel_contract && !s->panel_gc9503 && !s->panel_st7701 &&
             t113_dsi_video(s) && !s->panel_state.fault) {
             if (!s->panel_state.display_on) {
                 s->panel_state.fault = "dsi-video-start-before-display-on";
@@ -575,7 +591,7 @@ static void t113_dsi_start(T113State *s)
     r[DSI_CTL0 / 4] &= ~1u;             /* sent */
     r[DSI_CMD_CTL / 4] |= BIT(9);
     if (!turn) {
-        if (s->panel_contract && !s->panel_gc9503) {
+        if (s->panel_contract && !s->panel_gc9503 && !s->panel_st7701) {
             t113_dsi_panel_write(s, tx, n);
         }
         return;
@@ -889,6 +905,17 @@ static int t113_backlight(T113State *s)
     return (int)(((high != s->backlight_low) ? active : whole - active) * 256 / whole);
 }
 
+static void t113_plus_rgb_lifecycle(T113State *s)
+{
+    if (s->panel_st7701) {
+        bool video = (s->tcon_regs[TCON_GCTL / 4] & BIT(31)) &&
+            (s->tcon_regs[(TCON_LCD + 0x40) / 4] & BIT(31));
+        t113_st7701_start(&s->st7701, s->panel_st7701, video,
+                          t113_backlight(s) > 0,
+                          qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    }
+}
+
 static uint64_t t113_pwm_read(void *opaque, hwaddr addr, unsigned size)
 {
     T113State *s = opaque;
@@ -904,6 +931,7 @@ static void t113_pwm_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         fprintf(stderr, "pwm: %03x = %08x\n", (unsigned)addr, (unsigned)value);
     }
     s->pwm_regs[addr / 4] = value;
+    t113_plus_rgb_lifecycle(s);
     t113_buzzer_update(s);
 }
 
@@ -1138,15 +1166,20 @@ static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
         bool high, out;
 
-        if (s->panel_gc9503) {
+        if (s->panel_gc9503 || s->panel_st7701) {
             bool cs, scl, sda;
             bool cs_out = t113_pin_output(s, F008_GC9503_CS, &cs);
             bool scl_out = t113_pin_output(s, F008_GC9503_CLOCK, &scl);
             bool sda_out = t113_pin_output(s, F008_GC9503_DATA, &sda);
             out = t113_pin_output(s, F008_GC9503_RESET, &high);
-            t113_gc9503_observe(&s->gc9503, out, high,
-                               cs_out && scl_out && sda_out, cs, scl, sda,
-                               now);
+            if (s->panel_st7701) {
+                t113_st7701_observe(&s->st7701, s->panel_st7701, out, high,
+                    cs_out && scl_out && sda_out, cs, scl, sda, now);
+                t113_plus_rgb_lifecycle(s);
+            } else {
+                t113_gc9503_observe(&s->gc9503, out, high,
+                    cs_out && scl_out && sda_out, cs, scl, sda, now);
+            }
         } else {
             out = t113_pin_output(s, F012_TJC_PRIMARY_PIN, &high);
             t113_panel_reset_pin(p, &p->primary, out, high, now,
@@ -2260,6 +2293,7 @@ static void t113_reset(void *opaque)
     memset(s->dsi_regs, 0, sizeof(s->dsi_regs));
     memset(&s->panel_state, 0, sizeof(s->panel_state));
     memset(&s->gc9503, 0, sizeof(s->gc9503));
+    memset(&s->st7701, 0, sizeof(s->st7701));
     s->panel_blank = false;
     memset(&s->goodix_state, 0, sizeof(s->goodix_state));
     t113_ths_reset(s);
@@ -2483,12 +2517,14 @@ static void t113_init(MachineState *machine)
         exit(1);
     }
     if (s->panel_contract &&
-        (s->panel_dsi == s->panel_gc9503 ||
-         s->screen_w != (s->panel_gc9503 ? F008_GC9503_X : F012_TJC_X) ||
-         s->screen_h != (s->panel_gc9503 ? F008_GC9503_Y : F012_TJC_Y) ||
+        (s->panel_dsi == (s->panel_gc9503 || s->panel_st7701) ||
+         s->screen_w != ((s->panel_gc9503 || s->panel_st7701) ? F008_GC9503_X : F012_TJC_X) ||
+         s->screen_h != ((s->panel_gc9503 || s->panel_st7701) ? F008_GC9503_Y : F012_TJC_Y) ||
          s->touch_twi != F012_GOODIX_I2C_BUS ||
-         s->touch_pin != F012_GOODIX_IRQ_PIN || s->rotate)) {
-        error_report("panel-contract: confirmed profile requires matching RGB/DSI, "
+         s->touch_pin != F012_GOODIX_IRQ_PIN || s->rotate ||
+         (s->panel_st7701 && (s->backlight_pwm != 5 ||
+          s->backlight_pin != 5 * 32 || !s->backlight_low)))) {
+        error_report("panel-contract: profile requires matching RGB/DSI, "
                      "480x800, unrotated, Goodix TWI3/PE15");
         exit(1);
     }
@@ -2920,19 +2956,22 @@ static char *t113_get_panel_contract(Object *obj, Error **errp)
 {
     T113State *s = T113_MACHINE(obj);
     return g_strdup(!s->panel_contract ? "none" :
+                    s->panel_st7701 ? s->panel_st7701->id :
                     s->panel_gc9503 ? F008_GC9503_PROFILE : F012_TJC_PROFILE);
 }
 
 static void t113_set_panel_contract(Object *obj, const char *value, Error **errp)
 {
+    const T113ST7701Profile *profile = t113_st7701_profile(value);
+
     if (strcmp(value, "none") && strcmp(value, F012_TJC_PROFILE) &&
-        strcmp(value, F008_GC9503_PROFILE)) {
-        error_setg(errp, "panel-contract: none, " F012_TJC_PROFILE
-                   " or " F008_GC9503_PROFILE);
+        strcmp(value, F008_GC9503_PROFILE) && !profile) {
+        error_setg(errp, "panel-contract: unknown confirmed/provisional profile");
         return;
     }
     T113_MACHINE(obj)->panel_contract = strcmp(value, "none") != 0;
     T113_MACHINE(obj)->panel_gc9503 = !strcmp(value, F008_GC9503_PROFILE);
+    T113_MACHINE(obj)->panel_st7701 = profile;
 }
 
 static char *t113_get_panel_contract_status(Object *obj, Error **errp)

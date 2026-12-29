@@ -106,7 +106,7 @@ def prepare(root, img, panel=PANEL):
                         hex(0x49000000 + offset)], check=True)
 
 
-def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE):
+def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, qemu_args=()):
     img = image.read_bytes()
     result = {'image_sha256': hashlib.sha256(img).hexdigest(), 'targets': []}
     with tempfile.TemporaryDirectory(prefix='tjc-') as tmp:
@@ -114,7 +114,7 @@ def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE):
         prepare(root, img, panel)
         command = [str(qemu), '-M', machine, '-nodefaults', '-serial', 'stdio',
                    '-display', 'none', '-nic', 'none', '-no-reboot',
-                   '-qmp', 'unix:qmp,server=on,wait=off']
+                   '-qmp', 'unix:qmp,server=on,wait=off', *qemu_args]
         for name, addr in [('z','0x44000000'),('args','0x40000100'),
                            ('init.cpio','0x49000000'),('stub','0x4b000000,cpu-num=0')]:
             command.extend(['-device', f'loader,file={name},addr={addr},force-raw=on'])
