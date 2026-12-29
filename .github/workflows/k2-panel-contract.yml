@@ -46,7 +46,7 @@ jobs:
             python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
             libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
             libepoxy-dev libdrm-dev gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
-            cpio device-tree-compiler fdisk squashfs-tools
+            cpio device-tree-compiler fdisk squashfs-tools e2fsprogs
       - name: Panel state machine negative controls
         run: python3 -m unittest discover -s tools/k2-kernel -v
       - name: Fetch pinned QEMU source and build real ARM machine
@@ -92,6 +92,11 @@ jobs:
         run: |
           python3 tools/k2-kernel/ap6256-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/ap6256-inputs" "$RUNNER_TEMP/ap6256" --fetch
+      - name: Confirm exact Plus eMMC geometry and read-only UDISK
+        run: |
+          python3 tools/k2-kernel/storage-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/storage-inputs" "$RUNNER_TEMP/storage" --fetch \
+            --reuse-stock "$RUNNER_TEMP/ap6256-inputs/stock.squashfs"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -109,3 +114,7 @@ jobs:
             ${{ runner.temp }}/ap6256/*/serial.log
             ${{ runner.temp }}/ap6256/*/evidence.log
             ${{ runner.temp }}/ap6256/*/result.json
+            ${{ runner.temp }}/storage/*/geometry.log
+            ${{ runner.temp }}/storage/*/diagnostic.log
+            ${{ runner.temp }}/storage/*/evidence.log
+            ${{ runner.temp }}/storage/*/result.json

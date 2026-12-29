@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "sectors": 61071360,
+  "sector_bytes": 512,
+  "partitions": [
+    {"partition": 1, "label": "boot-resource", "start": 73728, "sectors": 16384},
+    {"partition": 2, "label": "env", "start": 90112, "sectors": 2048},
+    {"partition": 3, "label": "env-redund", "start": 92160, "sectors": 2048},
+    {"partition": 4, "label": "bootA", "start": 94208, "sectors": 32768},
+    {"partition": 5, "label": "bootB", "start": 126976, "sectors": 32768},
+    {"partition": 6, "label": "rootfsA", "start": 159744, "sectors": 614400},
+    {"partition": 7, "label": "rootfsB", "start": 774144, "sectors": 614400},
+    {"partition": 8, "label": "dsp0", "start": 1388544, "sectors": 2048},
+    {"partition": 9, "label": "private", "start": 1390592, "sectors": 32768},
+    {"partition": 10, "label": "rootfs_data", "start": 1423360, "sectors": 524288},
+    {"partition": 11, "label": "rvA", "start": 1947648, "sectors": 65536},
+    {"partition": 12, "label": "rvB", "start": 2013184, "sectors": 65536},
+    {"partition": 13, "label": "rv_data", "start": 2078720, "sectors": 131072},
+    {"partition": 14, "label": "UDISK", "start": 2209792, "sectors": 58861535}
+  ]
+}
