@@ -65,7 +65,8 @@ The matrix crosses each profile with its candidate panel names and SDIO
 IDs. It rotates simulated version replies independently. These combinations
 exercise Linux interfaces and do not identify production configurations.
 The three Plus boards share a device tree. F021 uses the K2 machine options
-and the kernel's Pro DSI path. Both F021 machine descriptions are exported
+and the actual Base device tree, which shares the Pro DSI wiring. Every case
+requires the expected exact machine model and compatible. Both F021 machine descriptions are exported
 for inspection. The structure 1 description omits the Z limit input based
 on the 1.1.8.9 stock configuration. Neither the physical switch nor heater
 behavior is tested by the ARM kernel boot.
