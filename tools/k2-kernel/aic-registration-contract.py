@@ -31,6 +31,8 @@ LIMIT = 132 * 1024
 BASE = TRIAL_SECTOR * 512 + ROOT_SIZE - WINDOW
 PRIMARY = 'sdio:c07vC8A1dC08D'
 SECONDARY = 'sdio:c07vC8A1dC18D'
+MODEL_NAMES = {'k2': 'Creality K2', 'k2-pro': 'Creality K2 Pro',
+               'k2-plus': 'Creality K2 Plus'}
 
 
 def verify(data, digest):
@@ -54,8 +56,9 @@ def member(archive, name, digest):
         return verify(z.read(name), digest)
 
 
-def fetch(dest):
-    fixture = json.loads(FIXTURE.read_text())
+def fetch(dest, fixture=None):
+    if fixture is None:
+        fixture = json.loads(FIXTURE.read_text())
     dest.mkdir(parents=True, exist_ok=False)
     stock = fixture['stock']
     ota = download(stock['url'], stock['archive_sha256'], 256 * 1024 * 1024)
@@ -124,6 +127,8 @@ def check_payloads(path, stock, trial):
 def run(qemu, row, image, stock, trial, expect, version, *,
         panel=PANEL, machine=MACHINE, model='k2-pro',
         primary=PRIMARY, secondary=SECONDARY):
+    if model not in MODEL_NAMES:
+        raise ValueError("unsupported AIC fixture model")
     row.mkdir(parents=True, exist_ok=False)
     nonce = os.urandom(16)
     path = disk(row,stock,trial,nonce)
@@ -159,7 +164,11 @@ def run(qemu, row, image, stock, trial, expect, version, *,
     check_payloads(path,stock,trial)
     (row/'evidence.log').write_bytes(payload)
     text=payload.decode()
-    if f'kernel=6.18.66-k2unlocked-{version}' not in text or 'model='+model not in text:
+    name = MODEL_NAMES[model]
+    serial = (row/'serial.log').read_text(errors='replace')
+    if (f'kernel=6.18.66-k2unlocked-{version}' not in text.splitlines()
+            or f'model={model}' not in text.splitlines()
+            or re.findall(r'Machine model: ([^\r\n]+)', serial) != [name]):
         raise RuntimeError('incorrect diagnostic kernel/model')
     for i, alias in enumerate((primary,secondary),1):
         if not re.search(r'4021000\.mmc/[^\n]+:'+str(i)+r' driver=unbound modalias='+alias+r'\s',text):
@@ -178,7 +187,7 @@ def run(qemu, row, image, stock, trial, expect, version, *,
             'diagnostic_rootfs_sha256':hashlib.sha256(trial).hexdigest(),
             'stock_rootfs_sha256':hashlib.sha256(stock).hexdigest(),
             'fresh_record_crc_verified':True,'root_filesystems_unchanged':True,
-            'association_tested':False}
+            'association_tested':False,'model':model}
     (row/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     print(result,flush=True)
 
