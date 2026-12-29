@@ -106,6 +106,37 @@ int main(void)
         t113_st7701_start(&s, p, true, true, end + 220);
         assert(!strcmp(t113_st7701_status(&s, p),
                        "rgb-backlight-before-scanout-settle"));
+
+        /* A TCON enable is not scanout when any CCU element is off.
+         * Releasing the gate after the backlight cannot fake 150 ms. */
+        for (unsigned gate = 0; gate < 3; gate++) {
+            reset(&s, p, true);
+            end = program(&s, p, false, false);
+            uint32_t module = gate == 0 ? 0 : (1u << 31);
+            uint32_t bgr = gate == 1 ? (1u << 16) :
+                           gate == 2 ? 1u : (1u << 16) | 1u;
+            bool video = t113_plus_rgb_video_running(
+                1u << 31, 1u << 31, module, bgr);
+            assert(!video);
+            t113_st7701_start(&s, p, video, false, end + 200);
+            t113_st7701_start(&s, p, video, true, end + 350);
+            video = t113_plus_rgb_video_running(
+                1u << 31, 1u << 31, 1u << 31, (1u << 16) | 1u);
+            assert(video);
+            t113_st7701_start(&s, p, video, true, end + 350);
+            assert(!strcmp(t113_st7701_status(&s, p),
+                           "rgb-backlight-before-scanout-settle"));
+        }
+
+        /* A gate interruption before the light rises restarts the timer. */
+        reset(&s, p, true);
+        end = program(&s, p, false, false);
+        t113_st7701_start(&s, p, true, false, end + 200);
+        t113_st7701_start(&s, p, false, false, end + 350);
+        t113_st7701_start(&s, p, true, false, end + 550);
+        t113_st7701_start(&s, p, true, true, end + 560);
+        assert(!strcmp(t113_st7701_status(&s, p),
+                       "rgb-backlight-before-scanout-settle"));
     }
     return 0;
 }

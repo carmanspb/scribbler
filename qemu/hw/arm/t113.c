@@ -494,16 +494,17 @@ static const char *t113_panel_status(T113State *s)
         const char *state = s->panel_st7701 ?
             t113_st7701_status(&s->st7701, s->panel_st7701) :
             t113_gc9503_status(&s->gc9503);
+        /* Preserve protocol/lifecycle failures. An otherwise idle or
+         * ready provisional ST7701 can report the specific clock cause. */
+        if (s->panel_st7701 &&
+            (!strcmp(state, "ready") ||
+             !strcmp(state, "rgb-video-or-backlight-off")) &&
+            !t113_plus_rgb_clock_ready(s->ccu_regs[0xb60 / 4],
+                                       s->ccu_regs[0xb7c / 4])) {
+            return "rgb-clock-or-reset-disabled";
+        }
         if (strcmp(state, "ready")) {
             return state;
-        }
-        /* D1/T113 TCON-LCD0 module clock, bus gate and reset release.
-         * These register signals are modeled; analog clock quality is not. */
-        if (s->panel_st7701 &&
-            (!(s->ccu_regs[0xb60 / 4] & BIT(31)) ||
-             (s->ccu_regs[0xb7c / 4] & (BIT(0) | BIT(16))) !=
-                 (BIT(0) | BIT(16)))) {
-            return "rgb-clock-or-reset-disabled";
         }
         if (!(s->tcon_regs[TCON_GCTL / 4] & BIT(31)) ||
             !(s->tcon_regs[(TCON_LCD + 0x40) / 4] & BIT(31))) {
@@ -909,8 +910,10 @@ static int t113_backlight(T113State *s)
 static void t113_plus_rgb_lifecycle(T113State *s)
 {
     if (s->panel_st7701) {
-        bool video = (s->tcon_regs[TCON_GCTL / 4] & BIT(31)) &&
-            (s->tcon_regs[(TCON_LCD + 0x40) / 4] & BIT(31));
+        bool video = t113_plus_rgb_video_running(
+            s->tcon_regs[TCON_GCTL / 4],
+            s->tcon_regs[(TCON_LCD + 0x40) / 4],
+            s->ccu_regs[0xb60 / 4], s->ccu_regs[0xb7c / 4]);
         t113_st7701_start(&s->st7701, s->panel_st7701, video,
                           t113_backlight(s) > 0,
                           qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
@@ -1908,6 +1911,9 @@ static void t113_ccu_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         t113_rv_set(s, value & 1);
     }
     s->ccu_regs[addr / 4] = value;
+    if (addr == 0xb60 || addr == 0xb7c) {
+        t113_plus_rgb_lifecycle(s);
+    }
 }
 
 /*

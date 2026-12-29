@@ -62,6 +62,22 @@ typedef struct T113PlusRGBStart {
     const char *fault;
 } T113PlusRGBStart;
 
+/* D1/T113 TCON-LCD0 module clock, bus gate and reset release.
+ * These are effective register-level signals, not analog clock quality. */
+static inline bool t113_plus_rgb_clock_ready(uint32_t module_clock,
+                                             uint32_t bus_gate_reset)
+{
+    return (module_clock & (1u << 31)) &&
+        (bus_gate_reset & ((1u << 16) | 1u)) == ((1u << 16) | 1u);
+}
+
+static inline bool t113_plus_rgb_video_running(uint32_t global_control,
+    uint32_t lcd_control, uint32_t module_clock, uint32_t bus_gate_reset)
+{
+    return (global_control & (1u << 31)) && (lcd_control & (1u << 31)) &&
+        t113_plus_rgb_clock_ready(module_clock, bus_gate_reset);
+}
+
 static inline void t113_plus_rgb_start(T113PlusRGBStart *s, bool video,
     bool light, bool programmed, int64_t programmed_at, int64_t now)
 {

@@ -106,7 +106,8 @@ def prepare(root, img, panel=PANEL, *, base=False):
                         hex(0x49000000 + offset)], check=True)
 
 
-def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, qemu_args=(), base=False):
+def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, qemu_args=(), base=False,
+        first_target=None):
     img = image.read_bytes()
     result = {'image_sha256': hashlib.sha256(img).hexdigest(), 'targets': []}
     with tempfile.TemporaryDirectory(prefix='tjc-') as tmp:
@@ -130,6 +131,8 @@ def run(qemu, image, logs, *, panel=PANEL, machine=MACHINE, qemu_args=(), base=F
                         rf'PANEL_GUEST target {i} (\d+) (\d+)',
                         serial.read_text(errors='replace')), f'target {i}')
                     x, y = map(int, match.groups())
+                    if i == 1 and first_target is not None:
+                        first_target(root, qmp, logs, x, y)
                     ppm = logs / f'target-{i}.ppm'
                     time.sleep(.25)
                     qmp.call('screendump', filename=str(ppm))

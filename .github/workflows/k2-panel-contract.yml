@@ -101,6 +101,13 @@ jobs:
           python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/spi-reset-dc" --variant dc \
             --expect rgb-reset-incomplete
+      - name: Provisional F008 detects backlight before gated scanout
+        run: |
+          for gate in module bus reset; do
+            python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-clock-$gate" --variant dc \
+              --clock-gate-negative "$gate" --expect rgb-backlight-before-scanout-settle
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -119,3 +126,4 @@ jobs:
             ${{ runner.temp }}/spi-old-dc/
             ${{ runner.temp }}/spi-wrong-dc/
             ${{ runner.temp }}/spi-reset-dc/
+            ${{ runner.temp }}/spi-clock-*/

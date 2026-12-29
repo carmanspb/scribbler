@@ -109,3 +109,20 @@ settle failure; another ordinary concurrent run passed. Aligned
 instruction-counted virtual time was then used for all final runs. All
 four passed with the original delays. No claim about physical timing
 or the cause of the initial emulator timing difference is made.
+
+### Effective scanout timing negative control
+
+The TCON enable bits alone do not start the 150 ms video-to-backlight
+settling interval. The actual LCD module clock, bus gate and reset release
+(CCU 0xb60 and 0xb7c) must all be active; changes to either register resample
+the provisional lifecycle. The confirmed GC9503 and DSI TJC contracts are
+unchanged.
+
+The real ARM negative control starts from a visible DC target, extinguishes
+the backlight, gates each CCU signal separately (without changing the TCON
+enables), waits, relights while scanout is still gated, and restores the
+register. QTest touches only the disposable emulator MMIO. The old model
+incorrectly accepts the ordering; the corrected provisional gate requires
+`rgb-backlight-before-scanout-settle` with black targets and independently
+working Goodix input. This is a register-level model, not a measurement of
+a physical clock or panel.
