@@ -16,6 +16,8 @@ URL = 'https://file2-cdn.creality.com/file/663530e6957fb76bea859eb92cf051d6/CR0C
 ARCHIVE = 'cf01578c1909029721fa0ce2b7e2ca0e06b9f9f749e9aa820745643b2cf6a0da'
 KERNEL = '4acc9798d5adecd396d70a1179afcb93af2f40f23f0bfa97dec1f17aab1b4346'
 TABLE = '66a15e31b1369b94f6b04ad2483e089ddff9a1e252f88dd59ebcefc971faa89b'
+UBOOT = '7c1cec624861d655b96aa28ff70880a2d54966d11a20a738322c406019ebc0e6'
+NV3049_DTB = 'e21507c0579dde4640bcce6d1ce45bc9aedc8f4c8a83439646e5aa0199e3315b'
 
 
 def verify(data, digest):
@@ -24,8 +26,49 @@ def verify(data, digest):
     return data
 
 
+def stock_display(ota):
+    boot = verify(subprocess.run(['cpio', '-i', '--to-stdout', 'uboot'], input=ota,
+                                 stdout=subprocess.PIPE, check=True).stdout, UBOOT)
+    offset = 0xd91b0
+    magic, size = struct.unpack_from('>II', boot, offset)
+    if magic != 0xd00dfeed or size != 18949:
+        raise ValueError('unexpected stock U-Boot NV3049 DTB')
+    dtb = verify(boot[offset:offset+size], NV3049_DTB)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / 'stock-nv3049.dtb'
+        path.write_bytes(dtb)
+        node = '/soc/lcd0_1@5464000'
+        def get(prop, kind):
+            return subprocess.check_output(['fdtget','-t',kind,str(path),node,prop], text=True).strip()
+        if (get('lcd_driver_name','s') != 'nv3049_mipi_tjc39_480_800' or
+                get('lcd_ic','s') != 'nv3049_mipi_tjc_3.97'):
+            raise ValueError('incorrect stock NV3049 node')
+        expected = {'lcd_x':480, 'lcd_y':800, 'lcd_ht':510, 'lcd_vt':844,
+                    'lcd_dclk_freq':25, 'lcd_hbp':20, 'lcd_hspw':10,
+                    'lcd_vbp':24, 'lcd_vspw':4, 'lcd_dsi_if':0,
+                    'lcd_dsi_lane':2, 'lcd_dsi_format':0, 'lcd_frm':1,
+                    'lcd_id_1':0x54, 'lcd_id_2':0x0a, 'lcd_id_3':0x02,
+                    'lcd_pwm_ch':5, 'lcd_pwm_freq':10000, 'lcd_pwm_pol':1}
+        observed = {key:int(get(key,'x'),16) for key in expected}
+        if observed != expected:
+            raise ValueError('unexpected stock NV3049 timing or transport')
+        for pin, gpio in (('lcd_gpio_0', [4, 13]), ('lcd_gpio_1', [3, 19]),
+                          ('lcd_bl_en', [5, 0])):
+            if [int(v,16) for v in get(pin,'x').split()][1:3] != gpio:
+                raise ValueError('unexpected stock NV3049 reset/backlight GPIO')
+        pinctrl = '/soc/pinctrl@0300b000/dsi2lane@0'
+        def read_pin(prop, kind):
+            return subprocess.check_output(['fdtget','-t',kind,str(path),pinctrl,prop], text=True).strip()
+        if (read_pin('pins','s').split() != [f'PD{i}' for i in range(6)] or
+                read_pin('allwinner,muxsel','x') != '4' or
+                read_pin('phandle','x') != get('pinctrl-0','x')):
+            raise ValueError('unexpected stock NV3049 DSI pinmux')
+        print('stock NV3049 DSI', observed)
+
+
 def commands(archive):
     ota = verify(archive, ARCHIVE)
+    stock_display(ota)
     kernel = verify(subprocess.run(['cpio', '-i', '--to-stdout', 'kernel'], input=ota,
                                    stdout=subprocess.PIPE, check=True).stdout, KERNEL)
     if kernel[:8] != b'ANDROID!':

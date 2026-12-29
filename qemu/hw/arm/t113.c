@@ -525,15 +525,33 @@ static const char *t113_panel_status(T113State *s)
         }
     }
     /* BASIC_CTL.VIDEO_BURST, loop N1 and packed RGB888 pixel header. */
-    if (!s->nv3049_contract && ((r[0x0c / 4] & 1) || ((r[0x44 / 4] >> 16) & 0xfff) !=
-        F012_TJC_DSI_LOOP_N1)) {
+    if ((r[0x0c / 4] & 1) || ((r[0x44 / 4] >> 16) & 0xfff) !=
+        (s->nv3049_contract ? NV3049_DSI_LOOP_N1 : F012_TJC_DSI_LOOP_N1)) {
         return "dsi-video-burst-or-loop-timing";
     }
     if ((r[0x90 / 4] & 0x3f) != F012_TJC_DSI_PIXEL_DT ||
         ((r[0x90 / 4] >> 8) & 0xffff) != F012_TJC_DSI_PIXEL_WC ||
         (r[DSI_SIZE1 / 4] & 0xfff) != F012_TJC_Y ||
-        (!s->nv3049_contract && ((r[DSI_SIZE1 / 4] >> 16) & 0xfff) != F012_TJC_DSI_VTOTAL)) {
+        ((r[DSI_SIZE1 / 4] >> 16) & 0xfff) !=
+        (s->nv3049_contract ? NV3049_DSI_VTOTAL : F012_TJC_DSI_VTOTAL)) {
         return "dsi-video-packet-or-geometry";
+    }
+    if (s->nv3049_contract) {
+        /* HSD instruction data-lane mask and DPHY.GCTL lane count/enable. */
+        if ((r[0x2c / 4] & 0xf) != NV3049_DSI_LANE_MASK ||
+            ((r[0x1000 / 4] >> 4) & 3) != NV3049_DPHY_LANE_NUM ||
+            !(r[0x1000 / 4] & 1)) {
+            return "nv3049-dsi-lane-configuration";
+        }
+        /* Stock porch geometry translated to sun6i mainline packet lengths. */
+        if ((r[DSI_SIZE0 / 4] & 0xfff) != NV3049_DSI_VSA ||
+            ((r[DSI_SIZE0 / 4] >> 16) & 0xfff) != NV3049_DSI_VBP ||
+            ((r[0xc0 / 4] >> 8) & 0xffff) != NV3049_DSI_HSA_WC ||
+            ((r[0xc8 / 4] >> 8) & 0xffff) != NV3049_DSI_HBP_WC ||
+            ((r[0xd0 / 4] >> 8) & 0xffff) != NV3049_DSI_HFP_WC ||
+            ((r[0xe0 / 4] >> 8) & 0xffff) != NV3049_DSI_HBLK_WC) {
+            return "nv3049-dsi-porch-geometry";
+        }
     }
     return "ready";
 }
@@ -549,10 +567,16 @@ static void t113_dsi_start(T113State *s)
         if (s->panel_contract && t113_dsi_video(s) && !s->panel_state.fault) {
             if (s->nv3049_contract) {
                 fprintf(stderr, "NV3049 TRACE video now=%" PRId64
-                        " expected=%" PRId64 " burst=%u loop-n1=%u\n",
+                        " expected=%" PRId64 " burst=%u loop-n1=%u lanes=%u"
+                        " dphy=%x size0=%x size1=%x hsa=%u hbp=%u hfp=%u hblk=%u\n",
                         qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL),
                         s->panel_state.scanout_at, r[0x0c / 4] & 1,
-                        (r[0x44 / 4] >> 16) & 0xfff);
+                        (r[0x44 / 4] >> 16) & 0xfff, r[0x2c / 4] & 0xf,
+                        r[0x1000 / 4], r[DSI_SIZE0 / 4], r[DSI_SIZE1 / 4],
+                        (r[0xc0 / 4] >> 8) & 0xffff,
+                        (r[0xc8 / 4] >> 8) & 0xffff,
+                        (r[0xd0 / 4] >> 8) & 0xffff,
+                        (r[0xe0 / 4] >> 8) & 0xffff);
             }
             if (!s->panel_state.display_on) {
                 s->panel_state.fault = "dsi-video-start-before-display-on";

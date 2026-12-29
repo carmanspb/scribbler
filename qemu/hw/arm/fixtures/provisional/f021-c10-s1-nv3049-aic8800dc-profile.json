@@ -64,7 +64,7 @@
       "peripheral": "NV3049 DSI",
       "route": "shared C10 platform hypothesis with independent NV3049 stock command/pixel-format/wake state and actual model DT",
       "required_result": "separate strict modeled stock-equivalence contract; public 2.0.3 expected rejection at early video; new candidate must show all five modeled targets to pass",
-      "physical_evidence_kind": "stock 1.1.8.9 executed command/reset/open-flow waits; effective NV3049 mode and actual panel not physically qualified"
+      "physical_evidence_kind": "independent stock 1.1.8.9 U-Boot NV node (nonburst, RGB888, 2 lanes, geometry) and executed panel/reset/open-flow waits; actual panel not physically qualified"
     }
   ],
   "physical_evidence": {
