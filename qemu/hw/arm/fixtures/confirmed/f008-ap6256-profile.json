@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-ap6256-owner",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "unknown",
+    "stock_boot_board_selector": "CR0CN240110C10",
+    "hardware_structure": "unknown",
+    "stock_firmware": "1.1.8.0"
+  },
+  "capabilities": [
+    {
+      "name": "wifi.driver-registration",
+      "peripheral": "AP6256 Broadcom BCM4345 revision 9",
+      "route": "4021000.mmc SDIO 02D0:A9BF C00/C02; PG16 power, PG15 reset, PG10 host wake",
+      "required_result": "brcmfmac binds both functions and wlan0 belongs to function1, remains down",
+      "physical_evidence_kind": "maintainer-confirmed physical driver registration"
+    },
+    {
+      "name": "wifi.association",
+      "peripheral": "AP6256 Broadcom BCM4345 revision 9",
+      "route": "same stateful SDIO device; isolated synthetic open AP in guest fixture",
+      "required_result": "real kernel reports joined synthetic AP",
+      "physical_evidence_kind": "maintainer-confirmed physical authenticated association"
+    },
+    {
+      "name": "wifi.traffic",
+      "peripheral": "AP6256 Broadcom BCM4345 revision 9",
+      "route": "same stateful SDIO device; synthetic isolated TCP echo",
+      "required_result": "identical sent and received bytes",
+      "physical_evidence_kind": "maintainer-confirmed physical bidirectional payload"
+    }
+  ],
+  "physical_evidence": {
+    "artifacts": "f008-ap6256-artifacts.json",
+    "positive": "Maintainer's private verified hardware trial; original package not public",
+    "limits": "Boot selector does not establish fitted mainboard revision. Guest synthetic open AP does not qualify WPA2, RF, dual-band, range or throughput."
+  },
+  "contract": {
+    "source_provenance": "f008-ap6256-evidence.md",
+    "guest_test": "tools/k2-kernel/ap6256-contract.py",
+    "required_candidate_gate": "Platform shared kernel audit (AP6256 registration plus isolated association and traffic)"
+  },
+  "not_qualified_by_this_fixture": [
+    "wifi.wpa2", "wifi.dual-band", "wifi.rf-performance",
+    "display.optical-initialization", "usb.camera-capture", "printer.installation"
+  ]
+}

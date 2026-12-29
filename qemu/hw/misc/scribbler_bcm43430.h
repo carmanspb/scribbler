@@ -12,6 +12,7 @@
 #define TYPE_SCRIBBLER_BCM43430 "scribbler-bcm43430"
 
 void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_model, bool has_reg_on);
+void scribbler_bcm43456_init(BusState *sdbus, qemu_irq *wake, const char *nic_model, bool has_reg_on);
 /* the chip's enable line WL_REG_ON, as a qemu_irq handler (boards that switch the chip) */
 void scribbler_bcm43430_reg_on(void *opaque, int n, int level);
 /* joined to a network and past its key agreement: packets go through */
