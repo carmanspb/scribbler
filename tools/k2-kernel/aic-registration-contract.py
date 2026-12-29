@@ -122,7 +122,9 @@ def check_payloads(path, stock, trial):
                 raise RuntimeError('guest changed a frozen root filesystem payload')
 
 
-def run(qemu, row, image, stock, trial, expect, version, *, model="k2-pro"):
+def run(qemu, row, image, stock, trial, expect, version, *,
+        panel=PANEL, machine=MACHINE, model='k2-pro',
+        primary=PRIMARY, secondary=SECONDARY):
     if model not in ("k2-pro", "k2"):
         raise ValueError("unsupported AIC fixture model")
     row.mkdir(parents=True, exist_ok=False)
@@ -131,13 +133,13 @@ def run(qemu, row, image, stock, trial, expect, version, *, model="k2-pro"):
     (row/'z').write_bytes(check.payload(image))
     cmd = ('console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 loglevel=8 '
            'maxcpus=1 root=/dev/mmcblk0p7 rootwait ro rootfstype=squashfs '
-           'init=/sbin/init rdinit=/init k2_compatibility=1 k2_compat_model=' + model + ' lcm_id=' + PANEL)
+           'init=/sbin/init rdinit=/init k2_compatibility=1 k2_compat_model='+model+' lcm_id=' + panel)
     dts = '/dts-v1/; / { chosen { bootargs = "'+cmd+'"; }; };'
     (row/'args').write_bytes(subprocess.run(['dtc','-I','dts','-O','dtb'],
         input=dts.encode(), stdout=subprocess.PIPE,check=True).stdout)
     subprocess.run(['arm-linux-gnueabihf-as',HERE/'entry.S','-o','entry.o'],cwd=row,check=True)
     subprocess.run(['arm-linux-gnueabihf-objcopy','-O','binary','entry.o','stub'],cwd=row,check=True)
-    command = [str(qemu),'-M',MACHINE,'-nodefaults','-display','none','-serial','stdio',
+    command = [str(qemu),'-M',machine,'-nodefaults','-display','none','-serial','stdio',
                '-nic','none','-no-reboot','-drive','if=sd,file=disk,format=raw']
     for ent in ('z,addr=0x44000000','args,addr=0x40000100','stub,addr=0x4b000000,cpu-num=0'):
         command.extend(['-device','loader,file='+ent+',force-raw=on'])
@@ -166,7 +168,7 @@ def run(qemu, row, image, stock, trial, expect, version, *, model="k2-pro"):
             or f'model={model}' not in text.splitlines()
             or re.findall(r'Machine model: ([^\r\n]+)', serial) != [name]):
         raise RuntimeError('incorrect diagnostic kernel/model')
-    for i, alias in enumerate((PRIMARY,SECONDARY),1):
+    for i, alias in enumerate((primary,secondary),1):
         if not re.search(r'4021000\.mmc/[^\n]+:'+str(i)+r' driver=unbound modalias='+alias+r'\s',text):
             raise RuntimeError('physical SDIO identity missing from initial device inventory')
     verdicts = re.findall(r'^wifi-check=(\S+)$', text, re.MULTILINE)
@@ -175,10 +177,13 @@ def run(qemu, row, image, stock, trial, expect, version, *, model="k2-pro"):
         raise RuntimeError('diagnostic registration verdict differs')
     if expect != 'unbound' and not all(re.search(
             r'^wifi-'+key+'='+alias+'$', text, re.MULTILINE)
-            for key,alias in (('primary',PRIMARY),('secondary',SECONDARY))):
+            for key,alias in (('primary',primary),('secondary',secondary))):
         raise RuntimeError('wireless registration identity differs')
     path.unlink()  # task-owned disposable fixture, evidence remains
     result={'kernel':version,'expected':expect,'actual':actual,
+            'image_sha256':hashlib.sha256(image).hexdigest(),
+            'diagnostic_rootfs_sha256':hashlib.sha256(trial).hexdigest(),
+            'stock_rootfs_sha256':hashlib.sha256(stock).hexdigest(),
             'fresh_record_crc_verified':True,'root_filesystems_unchanged':True,
             'association_tested':False,'model':model}
     (row/'result.json').write_text(json.dumps(result,indent=2)+'\n')

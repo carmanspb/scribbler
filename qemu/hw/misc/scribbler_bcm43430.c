@@ -33,6 +33,8 @@
  * answers nothing on the bus (scribbler_bcm43430_reg_on).
  * SCRIBBLER_WIFI_DEBUG=1 prints every command and the status of its answer.
  *
+ * The independently selected AP6256 variant uses the BCM4345/9 CR4 and
+ * TCM backplane while reusing this stateful SDPCM/BCDC implementation.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
@@ -49,6 +51,8 @@
 #include "scribbler_bcm43430.h"
 
 #define WIFI_RAM_SIZE   0x80000
+#define AP6256_RAM_SIZE 0xc8000 /* 819200 bytes, documented BCM4345/9 module */
+#define AP6256_RAM_BASE 0x198000
 #define CORE_CC         0x18000000      /* chip common, with the power management registers */
 #define CORE_D11        0x18001000
 #define CORE_SDIO       0x18002000
@@ -89,7 +93,9 @@ typedef struct Bcm43430 {
     unsigned tx_have;
 
     /* the chip behind function 1 */
-    uint8_t ram[WIFI_RAM_SIZE];
+    uint8_t ram[AP6256_RAM_SIZE];
+    bool ap6256;
+    uint8_t reset_vector[4];
     GHashTable *regs;
     uint32_t erom[64];
     bool running;                   /* the driver has loaded and started the firmware */
@@ -520,7 +526,7 @@ static void wifi_command(Bcm43430 *w, const uint8_t *req, size_t reqlen)
     case 98:                                                    /* chip and board revisions */
         stl_le_p(out, 0x14e4); stl_le_p(out + 4, 0x43e2); stl_le_p(out + 12, w->chip_rev); stl_le_p(out + 16, 39);
         stl_le_p(out + 20, 0x0726); stl_le_p(out + 24, 0x14e4); stl_le_p(out + 28, 0x1101);
-        stl_le_p(out + 44, 43430);
+        stl_le_p(out + 44, w->ap6256 ? 0x4345 : 43430);
         break;
     case 127: stl_le_p(out, w->ap->rssi); break;                 /* signal strength */
     case 136:                                                   /* the joined network's record */
@@ -764,7 +770,8 @@ static uint32_t reg_read(Bcm43430 *w, uint32_t a)
         return v | 0x00030000;              /* every core: the clocks asked for are there */
     }
     switch (a) {
-    case CORE_CC + 0x000: return 0x1540a9a6 | (w->chip_rev & 15) << 16;    /* BCM43430 and its revision */
+    case CORE_CC + 0x000: return w->ap6256 ? 0x15294345 :
+        0x1540a9a6 | (w->chip_rev & 15) << 16;    /* BCM43430 and its revision */
     case CORE_CC + 0x004: return 0x10480000;    /* capabilities: has power management */
     case CORE_CC + 0x0fc: return EROM_BASE;
     case CORE_CC + 0x604: return 0x18;          /* power management revision */
@@ -772,6 +779,10 @@ static uint32_t reg_read(Bcm43430 *w, uint32_t a)
     case CORE_SDIO + 0x20: return w->intstatus;
     case CORE_SDIO + 0x24: return w->hostintmask;
     case CORE_SDIO + 0x4c: return w->running ? 0x0004000a : 0;
+    /* The CR4 driver enumerates TCM banks. Total is documented 800 KiB;
+     * use one synthetic bank, not a claim about the physical bank layout. */
+    case CORE_ARM + 0x04: return w->ap6256 ? 1 : v;
+    case CORE_ARM + 0x44: return w->ap6256 ? 99 : v;
     case CORE_RAM + 0x00: return 0x10;          /* one bank ... */
     case CORE_RAM + 0x40: return 0x3f;          /* ... of 64 * 8 KiB */
     }
@@ -793,7 +804,11 @@ static void reg_write(Bcm43430 *w, uint32_t a, uint32_t v)
         wifi_irq(w);
         break;
     case CORE_ARM + WRAP_OFF + 0x800:           /* the processor's reset released with firmware in RAM */
-        if ((old & 1) && !(v & 1) && ldl_le_p(w->ram + 4)) {    /* word 1: the reset vector */
+        if ((old & 1) && !(v & 1) &&
+            (w->ap6256 ? ldl_le_p(w->reset_vector) &&
+             ldl_le_p(w->reset_vector) == ldl_le_p(w->ram) &&
+             ldl_le_p(w->ram + AP6256_RAM_SIZE - 4) :
+             ldl_le_p(w->ram + 4))) {    /* word 1: the reset vector */
             wifi_boot(w);
         } else if (v & 1) {
             w->running = false;
@@ -807,7 +822,15 @@ static void bp_read(Bcm43430 *w, uint32_t a, uint8_t *buf, size_t len)
     size_t i;
 
     for (i = 0; i < len; i++, a++) {
-        buf[i] = a < WIFI_RAM_SIZE ? w->ram[a] : reg_read(w, a & ~3) >> ((a & 3) * 8);
+        uint32_t base = w->ap6256 ? AP6256_RAM_BASE : 0;
+        uint32_t length = w->ap6256 ? AP6256_RAM_SIZE : WIFI_RAM_SIZE;
+        if (w->ap6256 && a < 4) {
+            buf[i] = w->reset_vector[a];
+        } else if (a >= base && a - base < length) {
+            buf[i] = w->ram[a - base];
+        } else {
+            buf[i] = reg_read(w, a & ~3) >> ((a & 3) * 8);
+        }
     }
 }
 
@@ -816,8 +839,12 @@ static void bp_write(Bcm43430 *w, uint32_t a, const uint8_t *buf, size_t len)
     size_t i = 0;
 
     while (i < len) {
-        if (a < WIFI_RAM_SIZE) {
-            w->ram[a++] = buf[i++];
+        uint32_t base = w->ap6256 ? AP6256_RAM_BASE : 0;
+        uint32_t length = w->ap6256 ? AP6256_RAM_SIZE : WIFI_RAM_SIZE;
+        if (w->ap6256 && a < 4) {
+            w->reset_vector[a++] = buf[i++];
+        } else if (a >= base && a - base < length) {
+            w->ram[a++ - base] = buf[i++];
         } else if (!(a & 3) && len - i >= 4) {
             reg_write(w, a, ldl_le_p(buf + i));
             a += 4;
@@ -844,7 +871,14 @@ static void wifi_build_erom(Bcm43430 *w)
     int i;
 
     for (i = 0; i < ARRAY_SIZE(cores); i++) {
-        *e++ = 0x4bf00001 | cores[i].id << 8;                   /* maker, part number */
+        unsigned id = cores[i].id;
+        if (w->ap6256 && id == 0x80e) {
+            continue;
+        }
+        if (w->ap6256 && id == 0x82a) {
+            id = 0x83e; /* Cortex-R4, not Cortex-M3 */
+        }
+        *e++ = 0x4bf00001 | id << 8;                   /* maker, part number */
         *e++ = cores[i].rev << 24 | 1 << 14 | 1 << 9 | 1 << 4 | 1;  /* 1 master wrapper, 1 slave and 1 master port */
         *e++ = i << 8 | 3;                                      /* master port */
         *e++ = cores[i].base | 0 << 6 | 5;                      /* registers, 4 KiB */
@@ -1102,7 +1136,7 @@ static void wifi_set_voltage(SDState *sd, uint16_t mv) { }
 
 static void wifi_chip_reset(Bcm43430 *w)
 {
-    static const uint8_t cis0[] = { 0x20, 4, 0xd0, 0x02, 0xa6, 0xa9,       /* maker Broadcom, card 0xa9a6 */
+    uint8_t cis0[] = { 0x20, 4, 0xd0, 0x02, 0xa6, 0xa9,       /* maker Broadcom, card 0xa9a6 */
                                     0x22, 4, 0x00, 0x20, 0x00, 0x32, 0xff };
     uint8_t *c;
 
@@ -1123,6 +1157,12 @@ static void wifi_chip_reset(Bcm43430 *w)
     w->f0[0x08] = 0x02;                         /* can do multi-block transfers */
     w->f0[0x0a] = 0x10;                         /* card information at 0x1000 */
     w->f0[0x13] = 0x01;                         /* high speed possible */
+    if (w->ap6256) {
+        cis0[4] = 0xbf;
+        w->f0[0x200] = 2; /* physical second function class */
+        memset(w->reset_vector, 0, sizeof(w->reset_vector));
+        memset(w->ram, 0, sizeof(w->ram));
+    }
     memcpy(w->f0 + 0x1000, cis0, sizeof(cis0));
     w->f0[0x10a] = w->f0[0x20a] = 0x20;         /* both functions: information at 0x2000 */
     c = w->f0 + 0x2000;
@@ -1205,7 +1245,8 @@ void scribbler_bcm43430_chip_rev(unsigned rev)
     }
 }
 
-void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_model, bool has_reg_on)
+static void bcm43xx_init(BusState *sdbus, qemu_irq *wake,
+                       const char *nic_model, bool has_reg_on, bool ap6256)
 {
     Bcm43430 *w = g_new0(Bcm43430, 1);
     NICInfo *nd = qemu_find_nic_info(nic_model, true, NULL);
@@ -1218,7 +1259,8 @@ void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_mo
     w->has_reg_on = has_reg_on;
     w->powered = !has_reg_on;
     w->debug = debug ? MAX(1, atoi(debug)) : 0;
-    w->chip_rev = 1;
+    w->ap6256 = ap6256;
+    w->chip_rev = ap6256 ? 9 : 1;
     w->regs = g_hash_table_new(NULL, NULL);
     g_queue_init(&w->rxq);
     wifi_build_erom(w);
@@ -1242,4 +1284,16 @@ void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_mo
                           &card->mem_reentrancy_guard, w);
     qemu_format_nic_info_str(qemu_get_queue(w->nic), w->conf.macaddr.a);
     qdev_realize_and_unref(card, sdbus, &error_fatal);
+}
+
+void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake,
+                             const char *nic_model, bool has_reg_on)
+{
+    bcm43xx_init(sdbus, wake, nic_model, has_reg_on, false);
+}
+
+void scribbler_bcm43456_init(BusState *sdbus, qemu_irq *wake,
+                             const char *nic_model, bool has_reg_on)
+{
+    bcm43xx_init(sdbus, wake, nic_model, has_reg_on, true);
 }
