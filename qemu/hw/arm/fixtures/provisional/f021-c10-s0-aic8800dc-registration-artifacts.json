@@ -1,0 +1,10 @@
+{
+  "stock": {
+    "version": "1.1.8.9",
+    "url": "https://file2-cdn.creality.com/file/663530e6957fb76bea859eb92cf051d6/CR0CN200400C10_R_202611231210_ota_img_V1.1.8.91.img",
+    "archive_sha256": "cf01578c1909029721fa0ce2b7e2ca0e06b9f9f749e9aa820745643b2cf6a0da",
+    "rootfs_sha256": "f0fe7fb6fe1b6969d6a1648225fea3397cd5dec79df807440ac3fd2d88e0de05"
+  },
+  "trial_versions": ["2.0.0", "2.0.3"],
+  "trial_artifacts": "../confirmed/f012-c10-aic8800dc-artifacts.json"
+}

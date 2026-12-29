@@ -54,8 +54,9 @@ def member(archive, name, digest):
         return verify(z.read(name), digest)
 
 
-def fetch(dest):
-    fixture = json.loads(FIXTURE.read_text())
+def fetch(dest, fixture=None):
+    if fixture is None:
+        fixture = json.loads(FIXTURE.read_text())
     dest.mkdir(parents=True, exist_ok=False)
     stock = fixture['stock']
     ota = download(stock['url'], stock['archive_sha256'], 256 * 1024 * 1024)
@@ -121,14 +122,16 @@ def check_payloads(path, stock, trial):
                 raise RuntimeError('guest changed a frozen root filesystem payload')
 
 
-def run(qemu, row, image, stock, trial, expect, version):
+def run(qemu, row, image, stock, trial, expect, version, *, model="k2-pro"):
+    if model not in ("k2-pro", "k2"):
+        raise ValueError("unsupported AIC fixture model")
     row.mkdir(parents=True, exist_ok=False)
     nonce = os.urandom(16)
     path = disk(row,stock,trial,nonce)
     (row/'z').write_bytes(check.payload(image))
     cmd = ('console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 loglevel=8 '
            'maxcpus=1 root=/dev/mmcblk0p7 rootwait ro rootfstype=squashfs '
-           'init=/sbin/init rdinit=/init k2_compatibility=1 k2_compat_model=k2-pro lcm_id=' + PANEL)
+           'init=/sbin/init rdinit=/init k2_compatibility=1 k2_compat_model=' + model + ' lcm_id=' + PANEL)
     dts = '/dts-v1/; / { chosen { bootargs = "'+cmd+'"; }; };'
     (row/'args').write_bytes(subprocess.run(['dtc','-I','dts','-O','dtb'],
         input=dts.encode(), stdout=subprocess.PIPE,check=True).stdout)
@@ -157,7 +160,11 @@ def run(qemu, row, image, stock, trial, expect, version):
     check_payloads(path,stock,trial)
     (row/'evidence.log').write_bytes(payload)
     text=payload.decode()
-    if f'kernel=6.18.66-k2unlocked-{version}' not in text or 'model=k2-pro' not in text:
+    name = 'Creality K2' if model == 'k2' else 'Creality K2 Pro'
+    serial = (row/'serial.log').read_text(errors='replace')
+    if (f'kernel=6.18.66-k2unlocked-{version}' not in text.splitlines()
+            or f'model={model}' not in text.splitlines()
+            or re.findall(r'Machine model: ([^\r\n]+)', serial) != [name]):
         raise RuntimeError('incorrect diagnostic kernel/model')
     for i, alias in enumerate((PRIMARY,SECONDARY),1):
         if not re.search(r'4021000\.mmc/[^\n]+:'+str(i)+r' driver=unbound modalias='+alias+r'\s',text):
@@ -173,7 +180,7 @@ def run(qemu, row, image, stock, trial, expect, version):
     path.unlink()  # task-owned disposable fixture, evidence remains
     result={'kernel':version,'expected':expect,'actual':actual,
             'fresh_record_crc_verified':True,'root_filesystems_unchanged':True,
-            'association_tested':False}
+            'association_tested':False,'model':model}
     (row/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     print(result,flush=True)
 
