@@ -50,6 +50,7 @@
 #include <libfdt.h>
 #include <math.h>
 #include "migration/vmstate.h"
+#include "migration/qemu-file-types.h"
 #include "ui/console.h"
 #include "ui/pixel_ops.h"
 #include "qemu/timer.h"
@@ -190,6 +191,9 @@ struct T113State {
     T113PanelState panel_state;
     /* Independently model GT911 address selection on PE14/PE15. */
     T113GoodixState goodix_state;
+    struct T113TouchState *contract_touch;
+    uint8_t panel_migration_profile;
+    bool panel_migration_seen;
     uint8_t panel_id[3];                /* what a DSI panel answers when asked who it is (registers 0xda, 0xdb, 0xdc) */
     int32_t rs485_uart;                 /* which UART is the RS-485 line; -1: none */
     char *rs485_boards;                 /* a file describing the boards on it (t113_rs485.c) */
@@ -1470,6 +1474,7 @@ static void t113_touch_init(T113State *m, I2CBus *bus)
     int i;
 
     s->m = m;
+    m->contract_touch = s;
     s->report = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt9xx_report, s);
     s->pulse = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt9xx_pulse_end, s);
     cfg[0] = 0x41;                              /* configuration version */
@@ -2328,11 +2333,18 @@ static void t113_load_package(T113State *s, const char *name)
     }
 }
 
+#include "t113_panel_vmstate.h"
+
 /* what a saved state keeps of the parts made in this file, so that a started printer can be taken up again */
 static const VMStateDescription vmstate_t113 = {
     .name = "creality-t113",
     .version_id = 2,
     .minimum_version_id = 2,
+    .pre_load_errp = t113_panel_vmstate_pre_load,
+    .post_load_errp = t113_panel_vmstate_post_load,
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_t113_panel_contract, NULL
+    },
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(ccu_regs, T113State, 0x1000 / 4),
         VMSTATE_UINT32_ARRAY(rtc_regs, T113State, 0x400 / 4),

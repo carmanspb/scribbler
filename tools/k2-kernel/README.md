@@ -189,3 +189,13 @@ It does **not** imply physical optical qualification or successful NV3049
 initialization. The F012 TJC fixture remains separate. Reproduce the host
 replay by supplying the verified original official OTA (or `--fetch`) to
 `tools/k2-kernel/test-nv3049-stock.py`.
+
+### Panel-contract snapshots
+
+Opt-in hardware panels preserve protocol, reset, scanout and Goodix state in a
+versioned migration subsection. The same exact profile must be selected when
+restoring. Snapshots made before this subsection existed cannot restore an
+opt-in contract and require a cold boot; ordinary permissive snapshots retain
+their existing format. The real guest migration regression saves a visible (or
+known modeled black) target, restores in a different QEMU process and observes
+all five pixels and independent Goodix events without rebooting Linux.
