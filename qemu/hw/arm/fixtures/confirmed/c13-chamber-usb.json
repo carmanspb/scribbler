@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-c13-chamber-usb-bulk",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "CR0CN240319C13",
+    "hardware_structure": "0",
+    "stock_firmware": "unknown"
+  },
+  "capabilities": [
+    {
+      "name": "usb.chamber-bulk-h264",
+      "peripheral": "1d6c:0103 rev0200",
+      "route": "4101000.usb/1 direct high-speed",
+      "required_result": "180 clean 1920x1080 H.264 frames at 15 fps on an uninterrupted stream",
+      "physical_evidence_kind": "reference printer physical capture"
+    },
+    {
+      "name": "usb.controller-interrupt-policy",
+      "peripheral": "dedicated chamber and regular EHCI controllers",
+      "route": "4101000.usb and 4200000.usb",
+      "required_result": "chamber marker only, DT log2 6/0, actual programmed ITC 64/1 during capture",
+      "physical_evidence_kind": "reference printer physical A/B; read-only virtual USBCMD register contract"
+    }
+  ],
+  "physical_evidence": {
+    "reference_identity": "https://github.com/carmanspb/k2-unlocked/blob/main/site/content/compatibility/K2-Plus-hardware.md",
+    "independent_report": "https://github.com/carmanspb/k2-unlocked/issues/281",
+    "kernel_change": "https://github.com/carmanspb/k2-unlocked-platform/pull/212",
+    "details": "c13-chamber-usb-evidence.md",
+    "prior": {
+      "archive_url": "https://github.com/carmanspb/k2-unlocked-platform/releases/download/v2.0.6/kernel-test.zip",
+      "archive_sha256": "5d43565f7a16472fac61a4e50b4447b8011461b8cddf36ede2088f304fdff7a5",
+      "image_name": "6.18.66-k2unlocked-2.0.0.img",
+      "image_sha256": "fbf72bc593f0d0a3a47207d4967e49e8a32f6e3cc1869bf6cfca0b32879a1d04"
+    },
+    "positive": {
+      "image_name": "6.18.66-k2unlocked-2.0.6.img",
+      "image_sha256": "93869020c4ca220b5fe959e7a7e292545640bc2f59c927ec65c3ce5cad35bf86",
+      "source_revision": "debfed89103f9e4cd506f1a685034669b0d09558",
+      "availability": "owner-qualified private RAM-test artifact; exact identity recorded, not redistributed"
+    }
+  },
+  "contract": {
+    "guest_test": "tools/k2-kernel/usb-contract.py",
+    "required_candidate_gate": "Platform actual shared kernel USB contract",
+    "chamber": {"address": "0x4101000", "port": "1", "dt_log2": 6, "itc": 64},
+    "regular": {"address": "0x4200000", "port": "1.1", "dt_log2": 0, "itc": 1},
+    "synthetic_camera": "1d6b:0102",
+    "synthetic_cdc": "1a86:55d3",
+    "provisional_transport": "../provisional/c13-usb-cdc.json"
+  },
+  "not_qualified_by_this_fixture": [
+    "usb.physical-interrupt-rate-prediction",
+    "usb.isochronous-camera-compatibility",
+    "usb.physical-cartographer-firmware-or-scan",
+    "usb.nozzle-camera-capture",
+    "printer.installation"
+  ]
+}

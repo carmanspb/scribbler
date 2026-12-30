@@ -1,0 +1,185 @@
+name: K2 physical-evidence panel contract
+on:
+  pull_request:
+    paths:
+      - 'qemu/hw/arm/t113*'
+      - 'qemu/hw/misc/scribbler_bcm43430.*'
+      - 'qemu/hw/misc/scribbler_wifi_ap.*'
+      - 'qemu/hw/arm/fixtures/**'
+      - 'tools/k2-kernel/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-panel-contract.yml'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'qemu/hw/arm/t113*'
+      - 'qemu/hw/misc/scribbler_bcm43430.*'
+      - 'qemu/hw/misc/scribbler_wifi_ap.*'
+      - 'qemu/hw/arm/fixtures/**'
+      - 'tools/k2-kernel/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-panel-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: k2-panel-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  f012-tjc:
+    name: F012 TJC optical and Goodix A/B
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and guest dependencies
+        run: |
+          echo "SCRIBBLER_WORK=$RUNNER_TEMP/scribbler" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential git ninja-build meson python3 python3-venv \
+            python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
+            libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
+            libepoxy-dev libdrm-dev gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+            cpio device-tree-compiler fdisk squashfs-tools e2fsprogs
+      - name: Panel state machine negative controls
+        run: python3 -m unittest discover -s tools/k2-kernel -v
+      - name: Fetch pinned QEMU source and build real ARM machine
+        run: |
+          mkdir -p "$SCRIBBLER_WORK"
+          git clone --depth 1 -b v11.1.3 https://github.com/qemu/qemu.git "$SCRIBBLER_WORK/qemu"
+          bash build.sh k2-arm
+      - name: Obtain original frozen artifacts
+        run: python3 tools/k2-kernel/fetch-panel-artifacts.py "$RUNNER_TEMP/panel-images"
+      - name: Known physically visible kernel must render and handle taps
+        run: |
+          python3 tools/k2-kernel/panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-visible" --known visible
+      - name: Known physically black kernel must reject optical initialization
+        run: |
+          python3 tools/k2-kernel/panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/black.img" "$RUNNER_TEMP/panel-black" --known black --expect black
+      - name: Existing permissive board and panel paths
+        run: |
+          python3 tools/k2-kernel/check.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-permissive" --seconds 15 --include-base
+      - name: Obtain original frozen Plus artifact
+        run: python3 tools/k2-kernel/fetch-plus-panel-artifact.py "$RUNNER_TEMP/plus-released.img"
+      - name: Physically visible Plus release must render and handle taps
+        run: |
+          python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/plus-visible" --known
+      - name: Preserve actual panel and Goodix state across process restore
+        run: |
+          work="$SCRIBBLER_WORK/build-arm/qemu-system-arm"
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/panel-migrate-gc9503" --profile gc9503
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-tjc" --profile tjc-dsi
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-dc" --profile dc
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-nv3049" --profile nv3049 \
+            --expect dsi-video-start-before-display-settle
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-mismatch" --profile dc \
+            --restore-profile lc
+      - name: Plus actual GPIO mutations must reject optical initialization
+        run: |
+          python3 tools/k2-kernel/mutate-plus-panel-dtb.py "$RUNNER_TEMP/plus-released.img" \
+            "$RUNNER_TEMP/plus-clock.img" spi-scl-gpios 11 8
+          python3 tools/k2-kernel/mutate-plus-panel-dtb.py "$RUNNER_TEMP/plus-released.img" \
+            "$RUNNER_TEMP/plus-reset.img" reset-gpios 13 12
+          python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-clock.img" "$RUNNER_TEMP/plus-clock" --expect rgb-no-spi-command
+          python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/plus-reset" --expect rgb-reset-incomplete
+      - name: Confirm F012 AIC8800DC registration using original diagnostic pairs
+        run: |
+          python3 tools/k2-kernel/aic-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/aic-inputs" "$RUNNER_TEMP/aic-registration" --fetch
+      - name: Provisional AIC8800D80 U02 V3 registration and firmware negatives
+        run: |
+          python3 tools/k2-kernel/d80-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/aic-inputs" "$RUNNER_TEMP/d80-registration" --fetch-base
+      - name: Confirm AP6256 real driver, synthetic association and traffic
+        run: |
+          python3 tools/k2-kernel/ap6256-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/ap6256-inputs" "$RUNNER_TEMP/ap6256" --fetch
+      - name: Confirm exact Plus eMMC geometry and read-only UDISK
+        run: |
+          python3 tools/k2-kernel/storage-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/storage-inputs" "$RUNNER_TEMP/storage" --fetch \
+            --reuse-stock "$RUNNER_TEMP/ap6256-inputs/stock.squashfs"
+      - name: Provisional F008 four stock-derived SPI/RGB contracts
+        run: |
+          for variant in tjc lc lc6 dc; do
+            python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-visible-$variant" --variant "$variant"
+          done
+      - name: Provisional F008 DC detects historical initialization order
+        run: |
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/spi-old-dc" --variant dc \
+            --expect rgb-scanout-before-init-settle
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/spi-wrong-dc" --variant dc \
+            --guest-variant lc --expect st7701-wrong-command-or-parameter
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/plus-reset.img" "$RUNNER_TEMP/spi-reset-dc" --variant dc \
+            --expect rgb-reset-incomplete
+      - name: Provisional F008 detects backlight before gated scanout
+        run: |
+          for gate in module bus reset; do
+            python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-clock-$gate" --variant dc \
+              --clock-gate-negative "$gate" --expect rgb-backlight-before-scanout-settle
+          done
+      - name: Provisional F008 detects software reset after initialization
+        run: |
+          python3 tools/k2-kernel/st7701-rgb-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/spi-software-reset" --variant dc \
+            --software-reset-negative --expect st7701-software-reset-after-init
+      - name: Exercise provisional AP6212A real driver and synthetic traffic
+        run: |
+          python3 tools/k2-kernel/ap6212a-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/ap6256-inputs" "$RUNNER_TEMP/ap6212a"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-contract-evidence
+          path: |
+            ${{ runner.temp }}/panel-migrate-*/
+            ${{ runner.temp }}/panel-visible/
+            ${{ runner.temp }}/panel-black/
+            ${{ runner.temp }}/panel-permissive/
+            ${{ runner.temp }}/plus-visible/
+            ${{ runner.temp }}/plus-clock/
+            ${{ runner.temp }}/plus-reset/
+            ${{ runner.temp }}/aic-registration/*/serial.log
+            ${{ runner.temp }}/aic-registration/*/evidence.log
+            ${{ runner.temp }}/aic-registration/*/result.json
+            ${{ runner.temp }}/d80-registration/*/serial.log
+            ${{ runner.temp }}/d80-registration/*/evidence.log
+            ${{ runner.temp }}/d80-registration/*/result.json
+            ${{ runner.temp }}/ap6256/*/serial.log
+            ${{ runner.temp }}/ap6256/*/evidence.log
+            ${{ runner.temp }}/ap6256/*/result.json
+            ${{ runner.temp }}/storage/*/geometry.log
+            ${{ runner.temp }}/storage/*/diagnostic.log
+            ${{ runner.temp }}/storage/*/evidence.log
+            ${{ runner.temp }}/storage/*/result.json
+            ${{ runner.temp }}/spi-visible-*/
+            ${{ runner.temp }}/spi-old-dc/
+            ${{ runner.temp }}/spi-wrong-dc/
+            ${{ runner.temp }}/spi-reset-dc/
+            ${{ runner.temp }}/spi-clock-*/
+            ${{ runner.temp }}/spi-software-reset/
+            ${{ runner.temp }}/ap6212a/*/serial.log
+            ${{ runner.temp }}/ap6212a/*/evidence.log
+            ${{ runner.temp }}/ap6212a/*/result.json

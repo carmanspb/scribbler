@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "capture": {
+    "controller": "4101000",
+    "port": "1",
+    "synthetic_vid_pid": "1d6b:0102",
+    "format": "H264",
+    "fps": 15,
+    "clean_frames": 60,
+    "startup_warning": "one nonempty flagged sequence-zero buffer only, then 60 clean consecutive frames on same stream"
+  },
+  "cases": [
+    {
+      "fixture_id": "f008-c13-chamber-h264-1080p15",
+      "profile": "f008-c13-gc9503-chamber-capture.json",
+      "model": "Plus",
+      "kernel_model": "Creality K2 Plus",
+      "panel": "gc9503cv_ue_480_800",
+      "mode": "bulk",
+      "width": 1920,
+      "height": 1080,
+      "physical_transfer": "bulk"
+    },
+    {
+      "fixture_id": "f008-c13-spidc-chamber-capture",
+      "profile": "f008-c13-spidc-chamber-capture.json",
+      "additional_physical_evidence": "https://github.com/carmanspb/k2-unlocked/issues/231#issuecomment-8132220042",
+      "model": "Plus",
+      "kernel_model": "Creality K2 Plus",
+      "panel": "st7701_9bit_spi_dc_480_800",
+      "mode": "bulk",
+      "width": 1920,
+      "height": 1080,
+      "physical_transfer": "unverified on this reporter; synthetic bulk"
+    },
+    {
+      "fixture_id": "f012-c10-chamber-h264-720p15",
+      "profile": "f012-c10-chamber-capture.json",
+      "model": "Pro",
+      "kernel_model": "Creality K2 Pro",
+      "panel": "st7701_9bit_mipi_tjc_480_800",
+      "mode": "bulk",
+      "width": 1280,
+      "height": 720,
+      "physical_transfer": "bulk"
+    },
+    {
+      "fixture_id": "f021-c10-chamber-h264-720p15",
+      "profile": "f021-c10-chamber-capture.json",
+      "model": "K2",
+      "kernel_model": "Creality K2",
+      "panel": "st7701_9bit_mipi_tjc_480_800",
+      "mode": "bulk",
+      "width": 1280,
+      "height": 720,
+      "physical_transfer": "unverified; synthetic bulk"
+    }
+  ]
+}

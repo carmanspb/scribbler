@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-st7701-spi-tjc",
+  "status": "provisional",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board_scope": "variant-specific physical board not established by this modeled contract",
+    "stock_firmware": "1.1.8.0"
+  },
+  "panel_selector": "st7701_9bit_spi_tjc_480_800",
+  "physical_evidence": {
+    "status": "unverified",
+    "note": "Stock selector and command callback exist; no exact physical confirmation of this corrected combination."
+  },
+  "capabilities": [
+    {
+      "name": "display.modeled-stock-init",
+      "route": "RGB666 PD0-PD21, 9-bit SPI PB11 clock/PB10 data/PB12 CS, PE13 reset, PWM5/PF0 backlight",
+      "physical_evidence_kind": "official stock kernel command calls, not measured panel tolerances",
+      "required_result": "five visible synthetic targets and five independent Goodix events"
+    }
+  ],
+  "contract": {
+    "source_provenance": "f008-st7701-evidence.md",
+    "constraints": "f008-st7701-stock.h",
+    "guest_test": "tools/k2-kernel/st7701-rgb-contract.py",
+    "pixel_format": "0x60"
+  },
+  "not_qualified_by_this_fixture": [
+    "physical optical output",
+    "exact fitted board revisions",
+    "analog electrical power/clock or panel tolerances",
+    "Wi-Fi/USB/storage/installation"
+  ],
+  "guest": {
+    "contract": "st7701-rgb",
+    "variant": "tjc",
+    "panel": "st7701_9bit_spi_tjc_480_800",
+    "base_kernel": false
+  }
+}

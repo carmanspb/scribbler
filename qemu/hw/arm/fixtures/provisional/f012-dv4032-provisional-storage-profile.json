@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "fixture_id": "f012-dv4032-provisional-storage",
+  "status": "provisional",
+  "model": "k2-pro",
+  "emmc_product": "DV4032",
+  "sectors": 61071360,
+  "sector_bytes": 512,
+  "stock_file": "stock.squashfs",
+  "stock_sha256": "a1e90bc699472975747a2ec800b6f227a7ab98905f9868a481c977c8ea29cf9d",
+  "trial": {
+    "version": "2.0.1",
+    "image_sha256": "428d32fd139b11f55366be50ec1b8ca6bf50cbabb11a42ce0dde327a5177c8a5",
+    "rootfs_sha256": "b882c1911523d466455b75625327fd13aee4c82699f4cfe4dc8b9a4cee984f24"
+  },
+  "physical_evidence": {
+    "report": "https://github.com/carmanspb/k2-unlocked/issues/232",
+    "status": "Owner reported DV4032 capacity 61071360 512-byte sectors, diagnostic 2.0.1 read-only UDISK pass and inactive slot restore.",
+    "limits": "Full physical GPT, non-slot offsets and lengths, CID, flash endurance, write/restore behavior and other peripherals are not established by the synthetic guest."
+  },
+  "qualified_slots": "four actual trial preflight starts and sizes; no remaining geometry claim",
+  "remaining_geometry": "synthetic fixture only",
+  "trial_preflight_source": "312c6d6",
+  "stock_url": "https://file2-cdn.creality.com/file/40221eb2684f795cac326080ea3c0135/CR0CN200400C10_R_202610280949_ota_img_V1.1.8.3.img",
+  "stock_archive_sha256": "e254dc130a9e51b567bc105340ee32a75cc5ccc44f2efb95c7d07fb699df9bbc",
+  "stock_version": "1.1.8.3",
+  "printer": {
+    "model": "K2 Pro",
+    "factory_model": "F012",
+    "board": "CR0CN200400C10",
+    "stock_firmware": "1.1.8.3",
+    "hardware_structure": "unknown"
+  },
+  "capabilities": [
+    {
+      "name": "storage.qualified-slot-geometry",
+      "peripheral": "DV4032",
+      "route": "Internal T113 MMC, four source-qualified boot/rootfs slots and actual capacity; other partition geometry synthetic.",
+      "required_result": "Actual kernel enumerates the fixture; independent slot check accepts clean and duplicate label and rejects wrong-slot.",
+      "physical_evidence_kind": "Recorded capacity and successful owner trial, not full factory geometry"
+    },
+    {
+      "name": "storage.read-only-udisk",
+      "peripheral": "Synthetic ext4 UDISK",
+      "route": "Original diagnostic on actual kernel with fresh CRC and unchanged protected extents.",
+      "required_result": "Clean mounts read-only; ambiguous duplicate label fails; wrong slot is not mounted.",
+      "physical_evidence_kind": "Synthetic remainder and sentinel, no physical restore test"
+    }
+  ],
+  "contract": {
+    "guest_test": "tools/k2-kernel/provisional-storage-contract.py",
+    "source_provenance": [
+      "https://github.com/carmanspb/k2-unlocked/issues/232",
+      "https://github.com/carmanspb/k2-unlocked-platform/blob/312c6d6/compatibility-check/runtime/shared_workflow.py"
+    ],
+    "required_candidate_gate": "Run actual kernel clean, wrong-slot and duplicate-label rows; demonstrate unchanged protected storage and read-only diagnostic behavior, without physical qualification."
+  },
+  "not_qualified_by_this_fixture": [
+    "full GPT geometry",
+    "physical CID",
+    "physical install or restore emulation",
+    "flash endurance",
+    "physical board detection",
+    "other printer peripherals"
+  ]
+}

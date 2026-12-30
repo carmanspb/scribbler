@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-dv4032-udisk",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "CR0CN240319C13",
+    "hardware_structure": "0",
+    "stock_firmware": "1.1.8.0"
+  },
+  "capabilities": [
+    {
+      "name": "storage.partition-geometry",
+      "peripheral": "DV4032 eMMC, manufacturer 0x45, 61071360 sectors",
+      "route": "internal T113 MMC; observed 14-partition GPT geometry",
+      "required_result": "real guest enumerates exact capacity and partition starts/sizes/labels",
+      "physical_evidence_kind": "owner inventory and maintainer stock readback"
+    },
+    {
+      "name": "storage.udisk-read-only-mount",
+      "peripheral": "UDISK partition",
+      "route": "internal eMMC partition 14, ext4",
+      "required_result": "real original diagnostic mounts UDISK read-only; protected slots and UDISK bytes/allocated extents unchanged",
+      "physical_evidence_kind": "owner-confirmed compatibility check"
+    }
+  ],
+  "physical_evidence": {
+    "positive": "https://github.com/carmanspb/k2-unlocked/issues/281",
+    "artifacts": "f008-dv4032-storage-artifacts.json",
+    "geometry": "f008-dv4032-storage-geometry.json",
+    "limits": "The emulator uses synthetic eMMC CID and disposable formatted ext4, not owner disk content. Slot restore was physically reported but not emulated by the read-only storage contract."
+  },
+  "contract": {
+    "source_provenance": "f008-dv4032-storage-evidence.md",
+    "guest_test": "tools/k2-kernel/storage-contract.py",
+    "required_candidate_gate": "Platform shared kernel audit (real Plus UDISK mount and slot protection)"
+  },
+  "not_qualified_by_this_fixture": [
+    "storage.flash-endurance", "storage.write-or-recovery", "stock-boot-slot-restore",
+    "wifi.driver-registration", "display.optical-initialization", "printer.installation"
+  ]
+}

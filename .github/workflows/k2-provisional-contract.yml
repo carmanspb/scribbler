@@ -1,0 +1,86 @@
+name: K2 provisional hardware fixtures
+on:
+  pull_request:
+    paths:
+      - 'qemu/hw/arm/fixtures/provisional/**'
+      - 'qemu/hw/arm/t113*'
+      - 'tools/k2-kernel/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-provisional-contract.yml'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'qemu/hw/arm/fixtures/provisional/**'
+      - 'qemu/hw/arm/t113*'
+      - 'tools/k2-kernel/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-provisional-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: k2-provisional-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  provisional:
+    name: Provisional real ARM kernel probes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and guest dependencies
+        run: |
+          echo "SCRIBBLER_WORK=$RUNNER_TEMP/scribbler" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential git ninja-build meson python3 python3-venv \
+            python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
+            libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
+            libepoxy-dev libdrm-dev gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+            cpio device-tree-compiler fdisk e2fsprogs squashfs-tools
+      - name: Evidence scope and selector tests
+        run: python3 -m unittest discover -s tools/k2-kernel -v
+      - name: Fetch pinned QEMU source and build real ARM machine
+        run: |
+          mkdir -p "$SCRIBBLER_WORK"
+          git clone --depth 1 -b v11.1.3 https://github.com/qemu/qemu.git "$SCRIBBLER_WORK/qemu"
+          bash build.sh k2-arm
+      - name: Obtain original public frozen image
+        run: python3 tools/k2-kernel/fetch-panel-artifacts.py "$RUNNER_TEMP/panel-images"
+      - name: Explicit provisional fixtures on public kernel
+        run: |
+          python3 tools/k2-kernel/provisional.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/provisional-results" --base-shared-optical \
+            --storage-inputs "$RUNNER_TEMP/provisional-storage-inputs" --fetch-storage-inputs
+      - name: Provisional F021 AIC registration on original diagnostic pairs
+        run: |
+          python3 tools/k2-kernel/base-aic-registration-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/base-aic-inputs" "$RUNNER_TEMP/base-aic-results" --fetch
+      - name: Replay independent stock NV3049 command and negative controls
+        run: python3 tools/k2-kernel/test-nv3049-stock.py "$RUNNER_TEMP/nv3049-stock.img" --fetch
+      - name: Record known NV3049 stock-equivalence rejection (not a compatibility pass)
+        run: |
+          for model in k2-pro k2; do
+            python3 tools/k2-kernel/nv3049-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+              "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/nv3049-$model" \
+              --model "$model" --expect black --expect-reason dsi-video-start-before-display-settle
+          done
+          python3 tools/k2-kernel/nv3049-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/nv3049-wrong-driver" \
+            --model k2-pro --wrong-panel --expect black --expect-reason nv3049-command-packet-length
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: provisional-kernel-evidence
+          path: |
+            ${{ runner.temp }}/provisional-results/
+            ${{ runner.temp }}/base-aic-results/*/result.json
+            ${{ runner.temp }}/base-aic-results/*/serial.log
+            ${{ runner.temp }}/base-aic-results/*/evidence.log
+            ${{ runner.temp }}/nv3049-*/serial.log
+            ${{ runner.temp }}/nv3049-*/result.json

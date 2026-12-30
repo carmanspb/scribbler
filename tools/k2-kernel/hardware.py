@@ -1,4 +1,4 @@
-"""Boot a synthetic K2 peripheral set. F021 exercises a shared DSI path only."""
+"""Boot a synthetic K2 peripheral set. F021 selects its own tree with shared DSI wiring."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -44,10 +44,10 @@ def machine_options(board):
     return variants['k2' if board in BASE else 'k2-pro']['machine_options']
 
 
-def run(qemu, root, work, board, panel, radio):
+def run(qemu, root, work, board, panel, radio, *, base_kernel=False, cameras=False):
     addr = 0x49000000
     args = work / 'args'
-    args.write_bytes(check.handoff(panel))
+    args.write_bytes(check.handoff(panel, base=base_kernel))
     for key, offset in [('start', 0), ('end', (root / 'init.cpio').stat().st_size)]:
         subprocess.run(['fdtput', '-t', 'x', args, '/chosen', 'linux,initrd-' + key,
                         hex(addr + offset)], check=True)
@@ -61,6 +61,12 @@ def run(qemu, root, work, board, panel, radio):
            '-display', 'none', '-no-reboot', '-drive', 'if=sd,file=disk,format=raw',
            '-chardev', 'null,id=probe', '-device', 'scribbler-usb2-hub,bus=usb-bus.2,port=1',
            '-device', 'scribbler-usb-serial,bus=usb-bus.2,port=1.1,chip=cdc-acm,chardev=probe']
+    if cameras:
+        resolution = '1920x1080' if board in PLUS else '1280x720'
+        cmd.extend(['-chardev', 'null,id=c0', '-device',
+                    f'scribbler-uvc,bus=usb-bus.0,port=1,id=primary,chardev=c0,h264=on,res={resolution},transfer=bulk',
+                    '-chardev', 'null,id=c2', '-device',
+                    'scribbler-uvc,bus=usb-bus.2,port=1.2,id=secondary,chardev=c2,res=1600x1200'])
     for path, offset in [(root / 'z', '0x44000000'), (args, '0x40000100'),
                          (root / 'init.cpio', hex(addr)), (root / 'stub', '0x4b000000,cpu-num=0')]:
         cmd.extend(['-device', f'loader,file={path},addr={offset},force-raw=on'])
@@ -114,8 +120,11 @@ def variants():
     yield PLUS[0], check.PLUS[0], 'none', {}
 
 
-def assess(log, panel, radio, parts, main, nozzle):
-    issues = [e for e in check.errors(log, panel) if not e.startswith('Waiting for root')]
+def assess(log, panel, radio, parts, main, nozzle, *, base_kernel=False, cameras=False):
+    issues = [e for e in check.errors(log, panel, base=base_kernel) if not e.startswith('Waiting for root')]
+    compatible = 'creality,k2' if base_kernel else 'creality,k2pro' if panel in check.PRO else 'creality,k2plus'
+    if re.findall(r'^K2SYS /sys/firmware/devicetree/base/compatible ([^\r\n]+)', log, re.M) != [compatible]:
+        issues.append('device tree compatible: ' + compatible)
     for marker in ('K2DEV complete', 'K2DEV eMMC read', 'K2SYS /sys/block/mmcblk0/size 524288',
                    'dwmac-sun8i 4500000.ethernet:', 'K2SYS /sys/class/net/eth0/ifindex ',
                    'K2SYS /sys/class/tty/ttyACM0/dev ', '2501400.serial: ttyS5 at MMIO 0x2501400'):
@@ -132,6 +141,8 @@ def assess(log, panel, radio, parts, main, nozzle):
     replies = re.findall(r'^K2BUS (\S+) (\S+)', log, re.M)
     if sorted(replies) != sorted((key, value[1]) for key, value in parts.items()):
         issues.append(f'RS485 {replies}')
+    if cameras:
+        issues.extend(check.device_errors(log, panel in check.PRO))
     return issues
 
 
@@ -155,17 +166,18 @@ def base_profile(board):
 def test_case(root, qemu, logs, case):
     index, (board, panel, radio, parts) = case
     name = f'{index:02}-{board}-{radio}'
+    base = board in BASE
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         work = Path(tmp)
         (work / 'boards').write_text(fixture(parts))
         try:
-            log = run(qemu, root, work, board, panel, radio)
+            log = run(qemu, root, work, board, panel, radio, base_kernel=base)
         except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
             log = f'Probe failed: {exc}'
         (logs / (name + '.log')).write_text(log)
         errors = assess(log, panel, radio, parts, *(
             (work / port).read_bytes() if (work / port).exists() else b''
-            for port in ('main', 'nozzle')))
+            for port in ('main', 'nozzle')), base_kernel=base)
     print(name, panel, errors or 'PASS', flush=True)
     return dict(board=board, panel=panel, radio=radio, versions=[v for _, v in parts.values()],
                 status='FAIL' if errors else 'PASS', errors=errors, log=name + '.log')
@@ -173,8 +185,8 @@ def test_case(root, qemu, logs, case):
 
 def report(rows, digest):
     lines = ['## ARM peripheral checks', f'Kernel image SHA-256 `{digest}`', '',
-             'Synthetic peripheral combinations. Only the shared DSI path is exercised for F021 '
-             'using the Pro tree. Board labels describe fixture groups, not PCB detection. '
+             'Synthetic peripheral combinations. F021 selects the actual Base kernel tree, '
+             'which shares DSI wiring with Pro. Board labels describe fixture groups, not PCB detection. '
              'Z wiring profiles are checked separately, without running motion or heaters.', '',
              'Each pass requires framebuffer and Goodix registration, UART2/3 transmission, '
              'UART5 discovery and version replies for the listed fixtures, SDIO function 1 identity, '

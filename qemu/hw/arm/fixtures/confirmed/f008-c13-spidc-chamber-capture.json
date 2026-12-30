@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "fixture_id": "f008-c13-spidc-chamber-capture",
+  "status": "confirmed",
+  "printer": {
+    "model": "K2 Plus",
+    "factory_model": "F008",
+    "board": "CR0CN240319C13",
+    "hardware_structure": "0",
+    "stock_firmware": "1.1.6.1",
+    "panel_selector": "st7701_9bit_spi_dc_480_800"
+  },
+  "capabilities": [
+    {
+      "name": "usb.chamber-h264-capture",
+      "peripheral": "STD-9613V2 / 1d6c:0103 rev0200",
+      "route": "4101000.usb/1 direct high-speed",
+      "required_result": "30 clean 1920x1080 H.264 frames at 15 fps on physical hardware; continued real guest synthetic capture",
+      "physical_evidence_kind": "owner-confirmed physical capture"
+    }
+  ],
+  "physical_evidence": {
+    "positive": "https://github.com/carmanspb/k2-unlocked/issues/231#issuecomment-8132220042",
+    "kernel_versions": ["2.0.0"],
+    "limits": "This reporter did not publicly specify the endpoint transfer type. Separate reference Plus physical bulk evidence is preserved in c13-chamber-usb.json. Camera capture does not qualify this panel's optical startup timing."
+  },
+  "contract": {
+    "source_provenance": "chamber-capture-evidence.md",
+    "guest_test": "Platform real shared-kernel chamber capture matrix",
+    "receipt_validator": "tools/k2-kernel/chamber-capture-contract.py",
+    "required_candidate_gate": "Platform shared kernel chamber matrix (Plus SPI DC, synthetic bulk)"
+  },
+  "not_qualified_by_this_fixture": [
+    "usb.physical-transfer-type",
+    "usb.physical-interrupt-rate-prediction",
+    "usb.nozzle-camera-capture",
+    "display.optical-initialization",
+    "touch.coordinates-and-irq"
+  ]
+}

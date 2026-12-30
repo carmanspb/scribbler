@@ -11,6 +11,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
+#include "t113_k2_panel.h"
+#include "t113_gc9503.h"
+#include "../misc/scribbler_bcm43430.h"
+#include "t113_nv3049_panel.h"
+#include "t113_st7701_rgb.h"
 #include "qemu/units.h"
 #include "qemu/error-report.h"
 #include "qemu/log.h"
@@ -45,6 +50,7 @@
 #include <libfdt.h>
 #include <math.h>
 #include "migration/vmstate.h"
+#include "migration/qemu-file-types.h"
 #include "ui/console.h"
 #include "ui/pixel_ops.h"
 #include "qemu/timer.h"
@@ -175,6 +181,19 @@ struct T113State {
     /* the printer's own, from the machine's properties */
     uint32_t screen_w, screen_h;        /* the panel's dots */
     bool panel_dsi;                     /* the panel hangs on the MIPI-DSI host, not on the RGB pins */
+    bool panel_blank;
+    bool panel_contract;                /* opt-in confirmed panel behavioral model */
+    bool panel_gc9503;
+    T113GC9503 gc9503;
+    bool nv3049_contract;               /* provisional NV3049 protocol */
+    const T113ST7701Profile *panel_st7701;
+    T113ST7701RGB st7701;
+    T113PanelState panel_state;
+    /* Independently model GT911 address selection on PE14/PE15. */
+    T113GoodixState goodix_state;
+    struct T113TouchState *contract_touch;
+    uint8_t panel_migration_profile;
+    bool panel_migration_seen;
     uint8_t panel_id[3];                /* what a DSI panel answers when asked who it is (registers 0xda, 0xdb, 0xdc) */
     int32_t rs485_uart;                 /* which UART is the RS-485 line; -1: none */
     char *rs485_boards;                 /* a file describing the boards on it (t113_rs485.c) */
@@ -189,6 +208,11 @@ struct T113State {
     bool storage_nand;                  /* it starts from a SPI-NAND chip (and has an SD card), not from an eMMC */
     bool no_wifi;                       /* no Wi-Fi chip that is modelled here on the second SD controller */
     uint32_t wifi_identity; /* optional SDIO enumeration fixture */
+    bool wifi_ap6256;
+    bool wifi_ap6212a; /* provisional full BCM43430A1 model */
+    qemu_irq wifi_wake;
+    bool wifi_aic_d80; /* provisional D80 U02 V3 transport */
+    bool wifi_aic_split_id; /* physical F012 C08D/C18D */
     bool wifi_rtl8189fs;                /* a Realtek RTL8189FS there instead of the AIC8800DC */
     uint32_t touch_twi;                 /* which I2C bus the touch chip is on */
     uint32_t touch_pin;                 /* ... and which pin its interrupt line (port * 32 + pin) */
@@ -319,11 +343,14 @@ static uint64_t t113_tcon_read(void *opaque, hwaddr addr, unsigned size)
     return s->tcon_regs[addr / 4];
 }
 
+static void t113_plus_rgb_lifecycle(T113State *s);
+
 static void t113_tcon_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
 {
     T113State *s = opaque;
 
     s->tcon_regs[addr / 4] = value;
+    t113_plus_rgb_lifecycle(s);
     if (addr == TCON_GINT0) {
         t113_lcd_irq(s);
     }
@@ -361,7 +388,7 @@ static const MemoryRegionOps t113_tcon_ops = {
  * at once here.  All other registers, and the line drivers' at 0x1000, keep what is written.
  *
  * The panel, a Sitronix ST7701S (Creality's "st7701_9bit_mipi_tjc_480_800"): commands written
- * are taken and forgotten; read, it says who it is - registers 0xda, 0xdb, 0xdc a byte each,
+ * are taken and forgotten by default; the opt-in F012 model retains DCS state. Read, it says who it is - registers 0xda, 0xdb, 0xdc a byte each,
  * the three together as 0x04 - the bytes the printer's device tree lists as lcd_id_1..3.
  * What it answers to any other read is not known here: a zero.
  */
@@ -433,6 +460,154 @@ static int t113_panel_read(T113State *s, uint8_t reg, uint8_t *out)
     }
 }
 
+/* Decode DCS packets delivered to the panel. The DSI host still completes
+ * transfers if the peripheral is asleep or rejects an initialization. */
+static void t113_dsi_panel_write(T113State *s, const uint8_t *tx, int n)
+{
+    T113PanelState *p = &s->panel_state;
+    unsigned len;
+    const uint8_t *payload;
+    uint8_t type = tx[0] & 0x3f;
+
+    if (type != 0x05 && type != 0x15 && type != 0x39) {
+        return; /* other transaction types are not DCS register writes */
+    }
+    if (n < 4 || dsi_ecc(tx[0] | tx[1] << 8 | tx[2] << 16) != tx[3]) {
+        p->fault = "dsi-header-ecc";
+        return;
+    }
+    if (type == 0x39) {
+        len = lduw_le_p(tx + 1);
+        if (!len || len + 6 != n || dsi_crc(tx + 4, len) !=
+            lduw_le_p(tx + 4 + len)) {
+            p->fault = "dsi-long-packet-crc-or-length";
+            return;
+        }
+        payload = tx + 4;
+    } else {
+        len = type == 0x05 ? 1 : 2;
+        payload = tx + 1;
+    }
+    if (s->nv3049_contract) {
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+        const char *reset = t113_nv3049_reset_problem(p, now);
+        /* Retain NV3049 reset and wake timing evidence in this opt-in profile. */
+        if (len == 2 && (payload[0] == 0x01 || payload[0] == 0x11 ||
+                         payload[0] == 0x29)) {
+            fprintf(stderr, "NV3049 TRACE cmd=%02x val=%02x now=%" PRId64
+                    " secondary-age=%" PRId64 " reset=%s\n", payload[0],
+                    payload[1], now, now - p->secondary.at,
+                    reset ? reset : "ok");
+        }
+        if (!reset) {
+            t113_nv3049_dcs(p, payload, len, now);
+        } else if (!p->fault) {
+            p->fault = reset;
+        }
+    } else {
+        t113_panel_dcs(p, payload, len, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    }
+}
+
+static const char *t113_panel_status(T113State *s)
+{
+    T113PanelState *p = &s->panel_state;
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+    uint32_t *r = s->dsi_regs;
+    const char *reset;
+
+    if (!s->panel_contract) {
+        return "permissive";
+    }
+    if (s->panel_gc9503 || s->panel_st7701) {
+        const char *state = s->panel_st7701 ?
+            t113_st7701_status(&s->st7701, s->panel_st7701) :
+            t113_gc9503_status(&s->gc9503);
+        /* Preserve protocol/lifecycle failures. An otherwise idle or
+         * ready provisional ST7701 can report the specific clock cause. */
+        if (s->panel_st7701 &&
+            (!strcmp(state, "ready") ||
+             !strcmp(state, "rgb-video-or-backlight-off")) &&
+            !t113_plus_rgb_clock_ready(s->ccu_regs[0xb60 / 4],
+                                       s->ccu_regs[0xb7c / 4])) {
+            return "rgb-clock-or-reset-disabled";
+        }
+        if (strcmp(state, "ready")) {
+            return state;
+        }
+        if (!(s->tcon_regs[TCON_GCTL / 4] & BIT(31)) ||
+            !(s->tcon_regs[(TCON_LCD + 0x40) / 4] & BIT(31))) {
+            return "rgb-video-not-running";
+        }
+        /* The fitted RGB666 bus occupies PD0..PD21, mux function 2. */
+        for (unsigned i = 0; i < 22; i++) {
+            if (((s->pio_regs[(3 * 0x30 + (i / 8) * 4) / 4] >>
+                  (4 * (i % 8))) & 0xf) != 2) {
+                return "rgb-pins-not-routed";
+            }
+        }
+        if (s->tcon_regs[(TCON_LCD + 0x48) / 4] !=
+            (((F008_GC9503_X - 1) << 16) | (F008_GC9503_Y - 1))) {
+            return "rgb-video-geometry";
+        }
+        return "ready";
+    }
+    reset = s->nv3049_contract ? t113_nv3049_reset_problem(p, now) :
+                                t113_panel_reset_problem(p, now);
+    if (reset) {
+        return reset;
+    }
+    if (p->fault) {
+        return p->fault;
+    }
+    if (!p->display_on) {
+        return "panel-display-off";
+    }
+    if (now + 1 < p->scanout_at) {
+        return "panel-display-on-settling";
+    }
+    if (!t113_dsi_video(s)) {
+        return "dsi-video-not-running";
+    }
+    /* PD0..5 are D0+/-, D1+/-, CK+/- in the actual T113 pinmux. */
+    for (unsigned i = 0; i < 6; i++) {
+        if (((s->pio_regs[3 * 0x30 / 4] >> (4 * i)) & 0xf) !=
+            F012_TJC_DSI_PINMUX) {
+            return "dsi-pins-not-routed";
+        }
+    }
+    /* BASIC_CTL.VIDEO_BURST, loop N1 and packed RGB888 pixel header. */
+    if ((r[0x0c / 4] & 1) || ((r[0x44 / 4] >> 16) & 0xfff) !=
+        (s->nv3049_contract ? NV3049_DSI_LOOP_N1 : F012_TJC_DSI_LOOP_N1)) {
+        return "dsi-video-burst-or-loop-timing";
+    }
+    if ((r[0x90 / 4] & 0x3f) != F012_TJC_DSI_PIXEL_DT ||
+        ((r[0x90 / 4] >> 8) & 0xffff) != F012_TJC_DSI_PIXEL_WC ||
+        (r[DSI_SIZE1 / 4] & 0xfff) != F012_TJC_Y ||
+        ((r[DSI_SIZE1 / 4] >> 16) & 0xfff) !=
+        (s->nv3049_contract ? NV3049_DSI_VTOTAL : F012_TJC_DSI_VTOTAL)) {
+        return "dsi-video-packet-or-geometry";
+    }
+    if (s->nv3049_contract) {
+        /* HSD instruction data-lane mask and DPHY.GCTL lane count/enable. */
+        if ((r[0x2c / 4] & 0xf) != NV3049_DSI_LANE_MASK ||
+            ((r[0x1000 / 4] >> 4) & 3) != NV3049_DPHY_LANE_NUM ||
+            !(r[0x1000 / 4] & 1)) {
+            return "nv3049-dsi-lane-configuration";
+        }
+        /* Stock porch geometry translated to sun6i mainline packet lengths. */
+        if ((r[DSI_SIZE0 / 4] & 0xfff) != NV3049_DSI_VSA ||
+            ((r[DSI_SIZE0 / 4] >> 16) & 0xfff) != NV3049_DSI_VBP ||
+            ((r[0xc0 / 4] >> 8) & 0xffff) != NV3049_DSI_HSA_WC ||
+            ((r[0xc8 / 4] >> 8) & 0xffff) != NV3049_DSI_HBP_WC ||
+            ((r[0xd0 / 4] >> 8) & 0xffff) != NV3049_DSI_HFP_WC ||
+            ((r[0xe0 / 4] >> 8) & 0xffff) != NV3049_DSI_HBLK_WC) {
+            return "nv3049-dsi-porch-geometry";
+        }
+    }
+    return "ready";
+}
+
 static void t113_dsi_start(T113State *s)
 {
     uint32_t *r = s->dsi_regs, jump = r[DSI_JUMP / 4];
@@ -441,6 +616,28 @@ static void t113_dsi_start(T113State *s)
     bool turn = ((jump >> 16) & 0xf) == 7 && ((jump >> 28) & 0xf) == 1;
 
     if ((jump & 0xf) != 4) {
+        if (s->panel_contract && !s->panel_gc9503 && !s->panel_st7701 &&
+            t113_dsi_video(s) && !s->panel_state.fault) {
+            if (s->nv3049_contract) {
+                fprintf(stderr, "NV3049 TRACE video now=%" PRId64
+                        " expected=%" PRId64 " burst=%u loop-n1=%u lanes=%u"
+                        " dphy=%x size0=%x size1=%x hsa=%u hbp=%u hfp=%u hblk=%u\n",
+                        qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL),
+                        s->panel_state.scanout_at, r[0x0c / 4] & 1,
+                        (r[0x44 / 4] >> 16) & 0xfff, r[0x2c / 4] & 0xf,
+                        r[0x1000 / 4], r[DSI_SIZE0 / 4], r[DSI_SIZE1 / 4],
+                        (r[0xc0 / 4] >> 8) & 0xffff,
+                        (r[0xc8 / 4] >> 8) & 0xffff,
+                        (r[0xd0 / 4] >> 8) & 0xffff,
+                        (r[0xe0 / 4] >> 8) & 0xffff);
+            }
+            if (!s->panel_state.display_on) {
+                s->panel_state.fault = "dsi-video-start-before-display-on";
+            } else if (qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1 <
+                       s->panel_state.scanout_at) {
+                s->panel_state.fault = "dsi-video-start-before-display-settle";
+            }
+        }
         return;                         /* the picture's programme: it runs on (t113_dsi_video) */
     }
     for (i = 0; i < n; i++) {
@@ -457,6 +654,9 @@ static void t113_dsi_start(T113State *s)
     r[DSI_CTL0 / 4] &= ~1u;             /* sent */
     r[DSI_CMD_CTL / 4] |= BIT(9);
     if (!turn) {
+        if (s->panel_contract && !s->panel_gc9503 && !s->panel_st7701) {
+            t113_dsi_panel_write(s, tx, n);
+        }
         return;
     }
     /* 0x06: read a register (DCS); 0x04, 0x14, 0x24: the same asked the "generic" way */
@@ -768,6 +968,19 @@ static int t113_backlight(T113State *s)
     return (int)(((high != s->backlight_low) ? active : whole - active) * 256 / whole);
 }
 
+static void t113_plus_rgb_lifecycle(T113State *s)
+{
+    if (s->panel_st7701) {
+        bool video = t113_plus_rgb_video_running(
+            s->tcon_regs[TCON_GCTL / 4],
+            s->tcon_regs[(TCON_LCD + 0x40) / 4],
+            s->ccu_regs[0xb60 / 4], s->ccu_regs[0xb7c / 4]);
+        t113_st7701_start(&s->st7701, s->panel_st7701, video,
+                          t113_backlight(s) > 0,
+                          qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    }
+}
+
 static uint64_t t113_pwm_read(void *opaque, hwaddr addr, unsigned size)
 {
     T113State *s = opaque;
@@ -783,6 +996,7 @@ static void t113_pwm_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         fprintf(stderr, "pwm: %03x = %08x\n", (unsigned)addr, (unsigned)value);
     }
     s->pwm_regs[addr / 4] = value;
+    t113_plus_rgb_lifecycle(s);
     t113_buzzer_update(s);
 }
 
@@ -985,6 +1199,17 @@ static void t113_usb_power(T113State *s)
     }
 }
 
+static void t113_goodix_pins(T113State *s)
+{
+    bool rst_high, irq_high;
+    bool rst_out = t113_pin_output(s, F012_GOODIX_RESET_PIN, &rst_high);
+    bool irq_out = t113_pin_output(s, F012_GOODIX_IRQ_PIN, &irq_high);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    t113_goodix_observe(&s->goodix_state, rst_out, rst_high, irq_out,
+                        irq_high, now);
+}
+
 static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
 {
     T113State *s = opaque;
@@ -1001,11 +1226,52 @@ static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         return;
     }
     s->pio_regs[addr / 4] = value;
+    if (s->panel_contract) {
+        T113PanelState *p = &s->panel_state;
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+        bool high, out;
+
+        if (s->panel_gc9503 || s->panel_st7701) {
+            bool cs, scl, sda;
+            bool cs_out = t113_pin_output(s, F008_GC9503_CS, &cs);
+            bool scl_out = t113_pin_output(s, F008_GC9503_CLOCK, &scl);
+            bool sda_out = t113_pin_output(s, F008_GC9503_DATA, &sda);
+            out = t113_pin_output(s, F008_GC9503_RESET, &high);
+            if (s->panel_st7701) {
+                t113_st7701_observe(&s->st7701, s->panel_st7701, out, high,
+                    cs_out && scl_out && sda_out, cs, scl, sda, now);
+                t113_plus_rgb_lifecycle(s);
+            } else {
+                t113_gc9503_observe(&s->gc9503, out, high,
+                    cs_out && scl_out && sda_out, cs, scl, sda, now);
+            }
+        } else {
+            out = t113_pin_output(s, F012_TJC_PRIMARY_PIN, &high);
+            if (s->nv3049_contract) {
+                t113_nv3049_primary(p, out, high, now);
+            } else {
+                t113_panel_reset_pin(p, &p->primary, out, high, now,
+                                     F012_TJC_PRIMARY_HIGH_MS, F012_TJC_PRIMARY_LOW_MS);
+            }
+            out = t113_pin_output(s, F012_TJC_SECONDARY_PIN, &high);
+            t113_panel_reset_pin(p, &p->secondary, out, high, now,
+                                 s->nv3049_contract ? NV3049_SECONDARY_HIGH_MS : F012_TJC_SECONDARY_HIGH_MS,
+                                 s->nv3049_contract ? NV3049_SECONDARY_LOW_MS : F012_TJC_SECONDARY_LOW_MS);
+        }
+        t113_goodix_pins(s);
+    }
     if (addr / 0x30 == BUZZER_PIN / 32) {
         t113_buzzer_update(s);
     }
     if (s->n_usb_power) {
         t113_usb_power(s);
+    }
+    if (s->wifi_ap6256 || s->wifi_ap6212a) {
+        bool enable, reset;
+        bool en_out = t113_pin_output(s, 6 * 32 + 16, &enable);
+        bool rst_out = t113_pin_output(s, 6 * 32 + 15, &reset);
+        scribbler_bcm43430_reg_on(NULL, 0,
+                                en_out && rst_out && enable && reset);
     }
 }
 
@@ -1027,7 +1293,8 @@ static const MemoryRegionOps t113_pio_ops = {
  * finger.  The driver reads the status when the line pulses and writes 0 to it; while a
  * finger is down the chip reports about a hundred times a second, and once more when it lifts.
  */
-void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity);
+void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq, uint32_t identity,
+                     bool split_id, bool d80);
 void rtl8189fs_init(BusState *sdbus, qemu_irq sdio_irq, const char *nic_alias);
 Chardev *t113_rs485_new(const char *boards_file, bool hi_boards, const char *store);
 void t113_rs485_cfs(Chardev *chr, const char *boxes_file, const char *link_file, const char *store_file);
@@ -1090,6 +1357,9 @@ static void gt9xx_report(void *opaque)
     int py = h * (turn == 0 ? wy : turn == 1 ? 1 - wx : turn == 2 ? 1 - wy : wx);
     uint8_t *p = gt9xx_at(s, 0x814f);
 
+    if (s->m->panel_contract && !s->m->goodix_state.irq_ready) {
+        return;
+    }
     if (!s->down && !s->was_down) {
         return;
     }
@@ -1108,8 +1378,15 @@ static void gt9xx_report(void *opaque)
 
 static int gt9xx_event(I2CSlave *i2c, enum i2c_event event)
 {
+    T113TouchState *s = T113_GT9XX(i2c);
+    if ((event == I2C_START_SEND || event == I2C_START_RECV) &&
+        s->m->panel_contract && (!s->m->goodix_state.reset_done ||
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->m->goodix_state.reset_at <
+        F012_GOODIX_RELEASE_WAIT_NS)) {
+        return 1;
+    }
     if (event == I2C_START_SEND) {
-        T113_GT9XX(i2c)->byte = 0;
+        s->byte = 0;
     }
     return 0;
 }
@@ -1197,6 +1474,7 @@ static void t113_touch_init(T113State *m, I2CBus *bus)
     int i;
 
     s->m = m;
+    m->contract_touch = s;
     s->report = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt9xx_report, s);
     s->pulse = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt9xx_pulse_end, s);
     cfg[0] = 0x41;                              /* configuration version */
@@ -1499,6 +1777,22 @@ static bool t113_screen_update(void *opaque)
     unsigned turn = s->rotate / 90 % 4;
     int sw, sh, first = -1, last = -1, light = t113_backlight(s);
 
+    if (s->panel_contract && strcmp(t113_panel_status(s), "ready")) {
+        /* The backlight and display engine may be on, but the panel has
+         * not accepted its optical initialization. Do not expose DE pixels,
+         * even a stale frame after the panel has been reset. */
+        if (!s->panel_blank || surface_width(surface) != s->screen_w ||
+            surface_height(surface) != s->screen_h) {
+            qemu_console_resize(s->con, s->screen_w, s->screen_h);
+            surface = qemu_console_surface(s->con);
+            memset(surface_data(surface), 0,
+                   surface_stride(surface) * surface_height(surface));
+            qemu_console_update(s->con, 0, 0, s->screen_w, s->screen_h);
+            s->panel_blank = true;
+        }
+        return true;
+    }
+    s->panel_blank = false;
     if ((!vi_on && !ui_on) || w > 2048 || h > 2048) {
         return true;    /* nothing shown yet: the picture stays as it was */
     }
@@ -1689,6 +1983,9 @@ static void t113_ccu_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
         t113_rv_set(s, value & 1);
     }
     s->ccu_regs[addr / 4] = value;
+    if (addr == 0xb60 || addr == 0xb7c) {
+        t113_plus_rgb_lifecycle(s);
+    }
 }
 
 /*
@@ -2036,11 +2333,18 @@ static void t113_load_package(T113State *s, const char *name)
     }
 }
 
+#include "t113_panel_vmstate.h"
+
 /* what a saved state keeps of the parts made in this file, so that a started printer can be taken up again */
 static const VMStateDescription vmstate_t113 = {
     .name = "creality-t113",
     .version_id = 2,
     .minimum_version_id = 2,
+    .pre_load_errp = t113_panel_vmstate_pre_load,
+    .post_load_errp = t113_panel_vmstate_post_load,
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_t113_panel_contract, NULL
+    },
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(ccu_regs, T113State, 0x1000 / 4),
         VMSTATE_UINT32_ARRAY(rtc_regs, T113State, 0x400 / 4),
@@ -2074,6 +2378,11 @@ static void t113_reset(void *opaque)
     memset(s->r_cpucfg_regs, 0, sizeof(s->r_cpucfg_regs));
     memset(s->tcon_regs, 0, sizeof(s->tcon_regs));
     memset(s->dsi_regs, 0, sizeof(s->dsi_regs));
+    memset(&s->panel_state, 0, sizeof(s->panel_state));
+    memset(&s->gc9503, 0, sizeof(s->gc9503));
+    memset(&s->st7701, 0, sizeof(s->st7701));
+    s->panel_blank = false;
+    memset(&s->goodix_state, 0, sizeof(s->goodix_state));
     t113_ths_reset(s);
     t113_dma_reset(s->dma);
     if (s->spi) {
@@ -2294,6 +2603,18 @@ static void t113_init(MachineState *machine)
         error_report("%s: the panel's size is needed (screen=WIDTHxHEIGHT)", MACHINE_GET_CLASS(machine)->name);
         exit(1);
     }
+    if (s->panel_contract &&
+        (s->panel_dsi == (s->panel_gc9503 || s->panel_st7701) ||
+         s->screen_w != ((s->panel_gc9503 || s->panel_st7701) ? F008_GC9503_X : F012_TJC_X) ||
+         s->screen_h != ((s->panel_gc9503 || s->panel_st7701) ? F008_GC9503_Y : F012_TJC_Y) ||
+         s->touch_twi != F012_GOODIX_I2C_BUS ||
+         s->touch_pin != F012_GOODIX_IRQ_PIN || s->rotate ||
+         (s->panel_st7701 && (s->backlight_pwm != 5 ||
+          s->backlight_pin != 5 * 32 || !s->backlight_low)))) {
+        error_report("panel-contract: profile requires matching RGB/DSI, "
+                     "480x800, unrotated, Goodix TWI3/PE15");
+        exit(1);
+    }
     if (s->touch_twi == s->eeprom_twi) {
         error_report("%s: the touch chip and the board's memory chip cannot share I2C bus %u (touch-twi, eeprom-twi)",
                      MACHINE_GET_CLASS(machine)->name, s->touch_twi);
@@ -2482,9 +2803,21 @@ static void t113_init(MachineState *machine)
         sysbus_connect_irq(SYS_BUS_DEVICE(mmc), 0, qdev_get_gpio_in(s->gic, T113_IRQ_MMC1));
         if (s->wifi_rtl8189fs) {
             rtl8189fs_init(qdev_get_child_bus(mmc, "sd-bus"), qdev_get_gpio_in_named(mmc, "sdio-irq", 0), "t113-wifi");
+        } else if (s->wifi_ap6256 || s->wifi_ap6212a) {
+            s->wifi_wake = qemu_allocate_irq(t113_pin_set, s, 6 * 32 + 10);
+            if (s->wifi_ap6256) {
+                scribbler_bcm43456_init(qdev_get_child_bus(mmc, "sd-bus"),
+                                       &s->wifi_wake, "t113-wifi", true);
+            } else {
+                scribbler_bcm43430_init(qdev_get_child_bus(mmc, "sd-bus"),
+                                       &s->wifi_wake, "t113-wifi", true);
+            }
+            scribbler_bcm43430_card_irq(qdev_get_gpio_in_named(mmc, "sdio-irq", 0));
         } else if (!s->no_wifi) {
             t113_wifi_init(qdev_get_child_bus(mmc, "sd-bus"),
-                           qdev_get_gpio_in_named(mmc, "sdio-irq", 0), s->wifi_identity);
+                           qdev_get_gpio_in_named(mmc, "sdio-irq", 0),
+                           s->wifi_identity, s->wifi_aic_split_id,
+                           s->wifi_aic_d80);
         }
     }
 
@@ -2718,6 +3051,35 @@ static void t113_set_panel(Object *obj, const char *value, Error **errp)
     T113_MACHINE(obj)->panel_dsi = !strcmp(value, "dsi");
 }
 
+static char *t113_get_panel_contract(Object *obj, Error **errp)
+{
+    T113State *s = T113_MACHINE(obj);
+    return g_strdup(!s->panel_contract ? "none" :
+                    s->panel_st7701 ? s->panel_st7701->id :
+                    s->panel_gc9503 ? F008_GC9503_PROFILE :
+                    s->nv3049_contract ? NV3049_PROFILE : F012_TJC_PROFILE);
+}
+
+static void t113_set_panel_contract(Object *obj, const char *value, Error **errp)
+{
+    const T113ST7701Profile *profile = t113_st7701_profile(value);
+
+    if (strcmp(value, "none") && strcmp(value, F012_TJC_PROFILE) &&
+        strcmp(value, F008_GC9503_PROFILE) && strcmp(value, NV3049_PROFILE) && !profile) {
+        error_setg(errp, "panel-contract: unknown confirmed/provisional profile");
+        return;
+    }
+    T113_MACHINE(obj)->panel_contract = strcmp(value, "none") != 0;
+    T113_MACHINE(obj)->panel_gc9503 = !strcmp(value, F008_GC9503_PROFILE);
+    T113_MACHINE(obj)->nv3049_contract = !strcmp(value, NV3049_PROFILE);
+    T113_MACHINE(obj)->panel_st7701 = profile;
+}
+
+static char *t113_get_panel_contract_status(Object *obj, Error **errp)
+{
+    return g_strdup(t113_panel_status(T113_MACHINE(obj)));
+}
+
 static char *t113_get_panel_id(Object *obj, Error **errp)
 {
     const uint8_t *id = T113_MACHINE(obj)->panel_id;
@@ -2859,7 +3221,11 @@ static char *t113_get_wifi(Object *obj, Error **errp)
             return g_strdup(wifi_fixtures[i].name);
         }
     }
-    return g_strdup(s->wifi_rtl8189fs ? "rtl8189fs" : s->no_wifi ? "none" : "aic8800dc");
+    return g_strdup(s->wifi_rtl8189fs ? "rtl8189fs" : s->no_wifi ? "none" :
+                    s->wifi_ap6256 ? "ap6256" :
+                    s->wifi_ap6212a ? "ap6212a" :
+                    s->wifi_aic_d80 ? "aic8800d80-u02" :
+                    s->wifi_aic_split_id ? "aic8800dc-c18d" : "aic8800dc");
 }
 
 static void t113_set_wifi(Object *obj, const char *value, Error **errp)
@@ -2871,11 +3237,20 @@ static void t113_set_wifi(Object *obj, const char *value, Error **errp)
             identity = wifi_fixtures[i].id;
         }
     }
-    if (!identity && strcmp(value, "aic8800dc") && strcmp(value, "rtl8189fs") && strcmp(value, "none")) {
-        error_setg(errp, "wifi: aic8800dc, rtl8189fs, aic8800d80-cis, ap6256-cis, ap6212a-cis or none");
+    if (!identity && strcmp(value, "aic8800dc") &&
+        strcmp(value, "aic8800dc-c18d") && strcmp(value, "ap6256") &&
+        strcmp(value, "ap6212a") && strcmp(value, "aic8800d80-u02") &&
+        strcmp(value, "rtl8189fs") &&
+        strcmp(value, "none")) {
+        error_setg(errp, "wifi: aic8800dc, aic8800dc-c18d, ap6256, ap6212a, rtl8189fs, "
+                   "aic8800d80-u02, aic8800d80-cis, ap6256-cis, ap6212a-cis or none");
         return;
     }
     T113_MACHINE(obj)->wifi_identity = identity;
+    T113_MACHINE(obj)->wifi_aic_d80 = !strcmp(value, "aic8800d80-u02");
+    T113_MACHINE(obj)->wifi_aic_split_id = !strcmp(value, "aic8800dc-c18d");
+    T113_MACHINE(obj)->wifi_ap6256 = !strcmp(value, "ap6256");
+    T113_MACHINE(obj)->wifi_ap6212a = !strcmp(value, "ap6212a");
     T113_MACHINE(obj)->no_wifi = !strcmp(value, "none");
     T113_MACHINE(obj)->wifi_rtl8189fs = !strcmp(value, "rtl8189fs");
 }
@@ -3246,6 +3621,10 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "panel", t113_get_panel, t113_set_panel);
     object_class_property_set_description(oc, "panel", "How the panel is connected: rgb (the chip's RGB pins; the default) "
                                           "or dsi (the MIPI-DSI host)");
+    object_class_property_add_str(oc, "panel-contract", t113_get_panel_contract,
+                                  t113_set_panel_contract);
+    object_class_property_add_str(oc, "panel-contract-status",
+                                  t113_get_panel_contract_status, NULL);
     object_class_property_add_str(oc, "panel-id", t113_get_panel_id, t113_set_panel_id);
     object_class_property_set_description(oc, "panel-id", "What a DSI panel answers when asked who it is: three bytes "
                                           "in hex (the device tree's lcd_id_1, _2, _3)");
@@ -3270,7 +3649,7 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "storage", "What the board starts from: emmc (the default; -drive if=sd) or "
                                           "nand (a SPI-NAND chip, -drive if=mtd, and an SD card, -drive if=sd)");
     object_class_property_add_str(oc, "wifi", t113_get_wifi, t113_set_wifi);
-    object_class_property_set_description(oc, "wifi", "The Wi-Fi chip on the second SD controller: aic8800dc (the default), rtl8189fs or none");
+    object_class_property_set_description(oc, "wifi", "The Wi-Fi chip on the second SD controller: aic8800dc (the default), aic8800dc-c18d (F012), ap6256 (BCM4345/9), ap6212a (BCM43430/1, provisional), rtl8189fs or none");
     object_class_property_add(oc, "buzzer-pwm", "int32", t113_get_buzzer_pwm, t113_set_buzzer_pwm, NULL, NULL);
     object_class_property_set_description(oc, "buzzer-pwm", "Which PWM channel drives the buzzer (6, the default: on PF4, which "
                                           "some printers switch as a plain pin instead; 0 to 7; -1: no buzzer)");

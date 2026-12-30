@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "fixture_id": "f021-c10-s0-tlsc6x-unbound",
+  "status": "provisional",
+  "printer": {
+    "model": "K2",
+    "factory_model": "F021",
+    "board": "CR0CN200400C10",
+    "hardware_structure": "0",
+    "stock_firmware": "1.1.8.9"
+  },
+  "capabilities": [
+    {
+      "name": "touch.controller-identity",
+      "peripheral": "TLSC6x",
+      "route": "I2C 0x2e",
+      "required_result": "No supported candidate driver or emulator model; distinguish stock listed unbound node from fitted controller",
+      "physical_evidence_kind": "owner stock report lists unbound alongside working Goodix at0x14"
+    }
+  ],
+  "physical_evidence": {
+    "report": "https://github.com/carmanspb/k2-unlocked/issues/309",
+    "status": "listed unbound, not physical confirmation"
+  },
+  "contract": {
+    "source_provenance": [
+      "https://github.com/carmanspb/k2-unlocked/blob/dd1ec71c2e46f29dd6b738e770bc5ffc65f9332b/site/content/compatibility/K2-hardware.md"
+    ],
+    "guest_test": "none",
+    "required_candidate_gate": "NOT TESTED: require an actual fitted TLSC6x owner report and verified driver/model before adding test. Do not substitute Goodix."
+  },
+  "not_qualified_by_this_fixture": [
+    "touch.driver-registration",
+    "touch.coordinates",
+    "physical hardware identity"
+  ]
+}
