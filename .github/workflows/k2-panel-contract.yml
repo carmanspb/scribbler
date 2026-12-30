@@ -74,6 +74,21 @@ jobs:
         run: |
           python3 tools/k2-kernel/plus-panel-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm" \
             "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/plus-visible" --known
+      - name: Preserve actual panel and Goodix state across process restore
+        run: |
+          work="$SCRIBBLER_WORK/build-arm/qemu-system-arm"
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/plus-released.img" "$RUNNER_TEMP/panel-migrate-gc9503" --profile gc9503
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-tjc" --profile tjc-dsi
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-dc" --profile dc
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-nv3049" --profile nv3049 \
+            --expect dsi-video-start-before-display-settle
+          python3 tools/k2-kernel/panel-migration-contract.py "$work" \
+            "$RUNNER_TEMP/panel-images/visible.img" "$RUNNER_TEMP/panel-migrate-mismatch" --profile dc \
+            --restore-profile lc
       - name: Plus actual GPIO mutations must reject optical initialization
         run: |
           python3 tools/k2-kernel/mutate-plus-panel-dtb.py "$RUNNER_TEMP/plus-released.img" \
@@ -139,6 +154,7 @@ jobs:
         with:
           name: panel-contract-evidence
           path: |
+            ${{ runner.temp }}/panel-migrate-*/
             ${{ runner.temp }}/panel-visible/
             ${{ runner.temp }}/panel-black/
             ${{ runner.temp }}/panel-permissive/
