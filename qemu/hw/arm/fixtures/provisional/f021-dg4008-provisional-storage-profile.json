@@ -14,12 +14,16 @@
     "rootfs_sha256": "97a651131c27ed8d3c7aa34db10250ed4b8f42ae4313de8505d4356c791f5ab1"
   },
   "physical_evidence": {
-    "report": "https://github.com/carmanspb/k2-unlocked/issues/309",
-    "status": "Owner reported DG4008 capacity 15273600 512-byte sectors, diagnostic 2.0.0 read-only UDISK pass and inactive slot restore.",
-    "limits": "Full physical GPT, non-slot offsets and lengths, CID, flash endurance, write/restore behavior and other peripherals are not established by the synthetic guest."
+    "report": "https://github.com/carmanspb/k2-unlocked/issues/204#issuecomment-8126452655",
+    "identity_report": "https://github.com/carmanspb/k2-unlocked/issues/282",
+    "trial_report": "https://github.com/carmanspb/k2-unlocked/issues/309",
+    "status": "The Base owner in #204 supplied read-only stock 1.1.6.3 sysfs geometry for all 14 partitions, logical sector size and detected filesystem types; #282 corroborates F021/C10/structure 0/DG4008. The different #309 owner reported DG4008 capacity, diagnostic 2.0.0 read-only UDISK pass and inactive slot restore.",
+    "limits": "Observed stock-partition geometry is not evidence of GPT GUIDs/types/attributes, CID, flash endurance, physical installation or write/restore qualification. Guest disk contents and device numbers are modeled or observed independently.",
+    "geometry_stock_firmware": "1.1.6.3",
+    "geometry_archive_sha256": "13b741fd4cdef36cdfc548c557f4e5d3af46d8746760eed55e0655d502c7e3a1"
   },
-  "qualified_slots": "four actual trial preflight starts and sizes; no remaining geometry claim",
-  "remaining_geometry": "synthetic fixture only",
+  "qualified_slots": "four actual trial preflight starts and sizes; all 14 partition labels/starts/sizes also observed in separate stock report",
+  "remaining_geometry": "observed stock partition map; synthetic partition contents and GPT metadata only",
   "trial_preflight_source": "f68f2978f52208beaa29e881f7b7f50b17e1e9b4",
   "stock_url": "https://file2-cdn.creality.com/file/663530e6957fb76bea859eb92cf051d6/CR0CN200400C10_R_202611231210_ota_img_V1.1.8.91.img",
   "stock_archive_sha256": "cf01578c1909029721fa0ce2b7e2ca0e06b9f9f749e9aa820745643b2cf6a0da",
@@ -35,32 +39,184 @@
     {
       "name": "storage.qualified-slot-geometry",
       "peripheral": "DG4008",
-      "route": "Internal T113 MMC, four source-qualified boot/rootfs slots and actual capacity; other partition geometry synthetic.",
-      "required_result": "Actual kernel enumerates the fixture; independent slot check accepts clean and duplicate label and rejects wrong-slot.",
-      "physical_evidence_kind": "Recorded capacity and successful owner trial, not full factory geometry"
+      "route": "Internal T113 MMC; stock-observed full 14-partition geometry, including four source-qualified boot/rootfs slots.",
+      "required_result": "Actual guest kernel enumerates the full observed map in clean case; independent slot check accepts clean and duplicate label, rejects deliberately changed bootA geometry.",
+      "physical_evidence_kind": "Read-only stock sysfs map (#204) plus separate successful owner trial (#309); not complete factory GPT metadata"
     },
     {
       "name": "storage.read-only-udisk",
-      "peripheral": "Synthetic ext4 UDISK",
-      "route": "Original diagnostic on actual kernel with fresh CRC and unchanged protected extents.",
+      "peripheral": "Synthetic ext4 UDISK at observed p14 geometry",
+      "route": "Original diagnostic on actual kernel using stock-observed p14 offset/length, fresh CRC and unchanged protected extents.",
       "required_result": "Clean mounts read-only; ambiguous duplicate label fails; wrong slot is not mounted.",
-      "physical_evidence_kind": "Synthetic remainder and sentinel, no physical restore test"
+      "physical_evidence_kind": "Observed UDISK extent with synthetic ext4 contents and sentinel; no physical restore test"
     }
   ],
   "contract": {
     "guest_test": "tools/k2-kernel/provisional-storage-contract.py",
     "source_provenance": [
+      "https://github.com/carmanspb/k2-unlocked/issues/204#issuecomment-8126452655",
+      "https://github.com/user-attachments/files/36897535/k2-stock-info.zip",
+      "https://github.com/carmanspb/k2-unlocked/issues/282",
       "https://github.com/carmanspb/k2-unlocked/issues/309",
       "https://github.com/carmanspb/k2-unlocked-platform/blob/f68f2978f52208beaa29e881f7b7f50b17e1e9b4/compatibility-check/runtime/shared_workflow.py"
     ],
-    "required_candidate_gate": "Run actual kernel clean, wrong-slot and duplicate-label rows; demonstrate unchanged protected storage and read-only diagnostic behavior, without physical qualification."
+    "required_candidate_gate": "Run actual kernel clean, wrong-slot and duplicate-label rows using the observed partition map; verify complete clean geometry, independently reject invalid qualified slot geometry, record emulated device numbers separately, and demonstrate unchanged protected storage and read-only diagnostic behavior."
   },
   "not_qualified_by_this_fixture": [
-    "full GPT geometry",
+    "factory GPT GUIDs, types, attributes and raw bytes",
     "physical CID",
     "physical install or restore emulation",
     "flash endurance",
     "physical board detection",
     "other printer peripherals"
-  ]
+  ],
+  "observed_geometry": {
+    "stock_disk_dev": "179:0",
+    "partitions": [
+      {
+        "partition": 1,
+        "start": 73728,
+        "sectors": 16384,
+        "label": "boot-resource",
+        "stock_dev": "179:1",
+        "stock_filesystem": {
+          "type": "not-probed"
+        }
+      },
+      {
+        "partition": 2,
+        "start": 90112,
+        "sectors": 2048,
+        "label": "env",
+        "stock_dev": "179:2",
+        "stock_filesystem": {
+          "type": "not-probed"
+        }
+      },
+      {
+        "partition": 3,
+        "start": 92160,
+        "sectors": 2048,
+        "label": "env-redund",
+        "stock_dev": "179:3",
+        "stock_filesystem": {
+          "type": "not-probed"
+        }
+      },
+      {
+        "partition": 4,
+        "start": 94208,
+        "sectors": 32768,
+        "label": "bootA",
+        "stock_dev": "179:4",
+        "stock_filesystem": {
+          "type": "not-probed"
+        }
+      },
+      {
+        "partition": 5,
+        "start": 126976,
+        "sectors": 32768,
+        "label": "bootB",
+        "stock_dev": "179:5",
+        "stock_filesystem": {
+          "type": "not-probed"
+        }
+      },
+      {
+        "partition": 6,
+        "start": 159744,
+        "sectors": 614400,
+        "label": "rootfsA",
+        "stock_dev": "179:6",
+        "stock_filesystem": {
+          "type": "squashfs"
+        }
+      },
+      {
+        "partition": 7,
+        "start": 774144,
+        "sectors": 614400,
+        "label": "rootfsB",
+        "stock_dev": "179:7",
+        "stock_filesystem": {
+          "type": "squashfs"
+        }
+      },
+      {
+        "partition": 8,
+        "start": 1388544,
+        "sectors": 2048,
+        "label": "dsp0",
+        "stock_dev": "259:0",
+        "stock_filesystem": {
+          "type": "not-probed"
+        }
+      },
+      {
+        "partition": 9,
+        "start": 1390592,
+        "sectors": 32768,
+        "label": "private",
+        "stock_dev": "259:1",
+        "stock_filesystem": {
+          "type": "not-probed"
+        }
+      },
+      {
+        "partition": 10,
+        "start": 1423360,
+        "sectors": 524288,
+        "label": "rootfs_data",
+        "stock_dev": "259:2",
+        "stock_filesystem": {
+          "type": "ext4",
+          "block_size": 1024,
+          "blocks_low": 262144
+        }
+      },
+      {
+        "partition": 11,
+        "start": 1947648,
+        "sectors": 65536,
+        "label": "rvA",
+        "stock_dev": "259:3",
+        "stock_filesystem": {
+          "type": "unrecognized"
+        }
+      },
+      {
+        "partition": 12,
+        "start": 2013184,
+        "sectors": 65536,
+        "label": "rvB",
+        "stock_dev": "259:4",
+        "stock_filesystem": {
+          "type": "unrecognized"
+        }
+      },
+      {
+        "partition": 13,
+        "start": 2078720,
+        "sectors": 131072,
+        "label": "rv_data",
+        "stock_dev": "259:5",
+        "stock_filesystem": {
+          "type": "unrecognized"
+        }
+      },
+      {
+        "partition": 14,
+        "start": 2209792,
+        "sectors": 13063775,
+        "label": "UDISK",
+        "stock_dev": "259:6",
+        "stock_filesystem": {
+          "type": "ext4",
+          "block_size": 4096,
+          "blocks_low": 1632971
+        }
+      }
+    ]
+  }
 }

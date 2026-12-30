@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pro/Base qualified slot geometry and synthetic UDISK read-only contract."""
+"""Pro qualified slots and Base observed storage geometry, with synthetic UDISK contents."""
 import argparse
 import hashlib
 import importlib.util
@@ -28,13 +28,47 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def observed_layout(profile):
+    """Use only the measured partition fields, not physical device numbers or contents."""
+    observed = profile['observed_geometry']['partitions']
+    keys = ('partition', 'start', 'sectors', 'label')
+    parts = [{key: p[key] for key in keys} for p in observed]
+    if (profile['model'] != 'k2' or profile['sector_bytes'] != 512 or
+            [p['partition'] for p in parts] != list(range(1, 15)) or
+            len({p['label'] for p in parts}) != 14 or
+            len({p['stock_dev'] for p in observed}) != 14 or
+            parts[-1]['label'] != 'UDISK' or
+            parts[-1]['start'] + parts[-1]['sectors'] != profile['sectors']-33):
+        raise ValueError('invalid observed Base storage inventory')
+    previous_end = 34
+    for part in parts:
+        if part['start'] < previous_end or part['sectors'] <= 0:
+            raise ValueError('overlapping or invalid observed storage extent')
+        previous_end = part['start'] + part['sectors']
+    layout = {'sectors': profile['sectors'], 'partitions': parts}
+    if not qualified_slots(layout, profile):
+        raise ValueError('observed Base map disagrees with qualified boot/rootfs slots')
+    return layout
+
+
 def layout_for(profile, case):
+    if 'observed_geometry' in profile:
+        layout = observed_layout(profile)
+        parts = layout['partitions']
+        if case == 'duplicate-label':
+            parts[12]['label'] = 'UDISK'
+        elif case == 'wrong-slot':
+            # The observed map is contiguous around bootA. Shorten and shift
+            # that extent so the deliberately wrong GPT remains non-overlapping.
+            parts[3]['start'] += 2048
+            parts[3]['sectors'] -= 2048
+        return layout
     sectors = profile['sectors']
     parts = [{'partition': i, 'start': i*2048, 'sectors': 2048,
               'label': f'fixture-reserved-{i}'} for i in (1, 2, 3)]
     parts += [{'partition': number, 'start': start, 'sectors': size, 'label': label}
               for label, (number, start, size) in SLOTS.items()]
-    # Deliberately synthetic remainder, not factory UDISK geometry.
+    # Pro still has deliberately synthetic remainder, not factory UDISK geometry.
     start = SLOTS['rootfsB'][1] + SLOTS['rootfsB'][2]
     parts.append({'partition': 8, 'start': start, 'sectors': sectors-33-start,
                   'label': 'UDISK'})
@@ -56,17 +90,36 @@ def qualified_slots(actual, profile):
     return True
 
 
+def guest_device_evidence(log, profile):
+    text = log.read_text(errors='replace')
+    disks = re.findall(r'^K2_STORAGE disk-dev=(\d+:\d+) logical=(\d+)$', text, re.M)
+    devices = re.findall(r'^K2_STORAGE dev partition=(\d+) value=(\d+:\d+)$', text, re.M)
+    if (len(disks) != 1 or int(disks[0][1]) != profile['sector_bytes'] or
+            [int(n) for n, _ in devices] != list(range(1, 15)) or
+            len({dev for _, dev in devices}) != 14):
+        raise RuntimeError('missing or inconsistent real guest device numbering')
+    observed = profile['observed_geometry']
+    stock = {str(p['partition']): p['stock_dev'] for p in observed['partitions']}
+    guest = dict(devices)
+    return {'stock_disk_dev': observed['stock_disk_dev'], 'guest_disk_dev': disks[0][0],
+            'guest_logical_block_size': int(disks[0][1]),
+            'stock_partition_dev': stock, 'guest_partition_dev': guest,
+            'device_numbers_match_stock': disks[0][0] == observed['stock_disk_dev'] and guest == stock}
+
+
 def run(qemu, row, image, stock, trial, version, model, profile, case):
     row.mkdir(parents=True, exist_ok=False)
     layout = layout_for(profile, case)
     nonce = secrets.token_bytes(16)
     disk, evidence, udisk_start, udisk_size = storage.setup(row, layout, stock, trial, case, nonce)
     before = storage.snapshots(disk, evidence, udisk_start, udisk_size)
-    storage.prepare(row, image, True, model=model, panel=PANEL, partition_count=len(layout['partitions']))
+    observed = 'observed_geometry' in profile
+    storage.prepare(row, image, True, model=model, panel=PANEL,
+                    partition_count=len(layout['partitions']), report_devices=observed)
     actual = storage.run_guest(qemu, row, disk, 'geometry.log', True,
                                 storage.geometry_verdict, machine=MACHINE)
     if actual != layout:
-        raise RuntimeError('real kernel did not enumerate the intended synthetic fixture')
+        raise RuntimeError('real kernel did not enumerate the intended fixture geometry')
     accepted = qualified_slots(actual, profile)
     if accepted != (case != 'wrong-slot'):
         raise RuntimeError('unexpected independently qualified factory slot geometry')
@@ -79,6 +132,13 @@ def run(qemu, row, image, stock, trial, version, model, profile, case):
               'real_guest_fixture_geometry': actual, 'qualified_slots': accepted,
               'remaining_geometry': 'synthetic', 'emmc_cid_emulated': False,
               'stock_restore_tested': False}
+    if observed:
+        exact = actual == observed_layout(profile)
+        if exact != (case == 'clean'):
+            raise RuntimeError('unexpected Base observed-map match')
+        result.update(remaining_geometry='observed-stock-partition-map/synthetic-contents',
+                      observed_stock_geometry_match=exact,
+                      device_number_evidence=guest_device_evidence(row/'geometry.log', profile))
     if case != 'wrong-slot':
         storage.prepare(row, image, False, model=model, panel=PANEL)
         data = storage.run_guest(qemu, row, disk, 'diagnostic.log', False,
