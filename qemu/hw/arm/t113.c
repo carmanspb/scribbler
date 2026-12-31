@@ -248,6 +248,7 @@ struct T113State {
     T113G2d *g2d;
     T113Dma *dma;
     T113Spi *spi;
+    MemoryRegion uart_fcc[6];
 
     /* the PWM channels, of which one drives the buzzer (t113_buzzer_update()) */
     MemoryRegion pwm;
@@ -2217,6 +2218,31 @@ static const MemoryRegionOps t113_ccu_ops = {
 };
 
 /*
+ * T113 UART FCC (0xf0): public D1/T113 physical FIFO observations establish
+ * the literal depth in bits 31:8. The manual specifies low clock-control
+ * reset value 3. Only the read-only capacity/reset observation is modeled;
+ * writes do not simulate clock gating.
+ * See https://lore.kernel.org/r/20261217100130.2445917-3-angelo.compagnucci@gmail.com
+ */
+static uint64_t t113_uart_fcc_read(void *opaque, hwaddr addr, unsigned size)
+{
+    return ((uint32_t)GPOINTER_TO_UINT(opaque) << 8) | 3;
+}
+
+static void t113_uart_fcc_write(void *opaque, hwaddr addr, uint64_t value,
+                                unsigned size)
+{
+}
+
+static const MemoryRegionOps t113_uart_fcc_ops = {
+    .read = t113_uart_fcc_read,
+    .write = t113_uart_fcc_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+};
+
+/*
  * The chip's identity (SID): at 0x200 a copy of its fuses, whose first word says in its low
  * half which chip of the family this is.  Nothing of the Hi's, K2's or K3's firmware minds
  * what is there; the SPARKX i7's OP-TEE does - it hands the CAN controller to the kernel only
@@ -2734,6 +2760,11 @@ static void t113_init(MachineState *machine)
                               T113_UART_HZ / 16, chr, DEVICE_LITTLE_ENDIAN);
         fifo = i == 0 ? 64 : 256;
         serial_mm_set_rx_fifo(uart, fifo, fifo / 4, fifo / 2, fifo - 2, 0);
+        memory_region_init_io(&s->uart_fcc[i], OBJECT(machine),
+                              &t113_uart_fcc_ops, GUINT_TO_POINTER(fifo),
+                              "t113.uart-fcc", 4);
+        memory_region_add_subregion(sysmem, T113_UART0 + i * 0x400 + 0xf0,
+                                    &s->uart_fcc[i]);
         /* every UART but the console and the shell is a chip's or a unit's line (or nothing): nothing sent is lost */
         serial_mm_set_lossless(uart, i != s->console_uart && chr && strcmp(chr->label, "shell") != 0);
     }

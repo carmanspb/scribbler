@@ -5,7 +5,7 @@ records the DV4032 61,071,360-sector eMMC, diagnostic 2.0.1, UDISK passed and
 inactive slot restored. Physical [Base K2 F021 report #309](https://github.com/carmanspb/k2-unlocked/issues/309)
 records DG4008 15,273,600 sectors, trial 2.0.0, UDISK passed and inactive
 slot restored. These observations establish capacity and a functioning
-storage path; neither publishes the full live GPT. The official matching
+storage path; neither trial report publishes the complete live partition map. The official matching
 Pro 1.1.8.3 and Base 1.1.8.9 OTA archives are CPIO packages containing
 sw-description, uboot, kernel, rootfs and checksum, not a raw factory disk.
 Their sw-description references A/B named boot and root partitions, and
@@ -23,21 +23,44 @@ filesystem holding the trial installation. It does not establish other
 labels or UDISK offset/size/minor. The full private `shared-stock.json`
 contains geometry but the public report ZIP deliberately omits it.
 
-This provisional fixture preserves those four qualified slots and actual
-capacity. **Every remaining partition and UDISK size/offset is synthetic.**
-For the test disk only, p1–p3 are synthetic reserved ranges and p8 is an
-ext4 UDISK occupying the remainder after rootfsB. This is deliberately
-not a copy of the separately confirmed Plus 14-partition factory map.
-No actual owner data, serial, CID or physical flash internals are modeled.
+The Pro fixture is unchanged: four qualified slots and capacity, with
+synthetic p1–p3 reserved ranges and p8 ext4 UDISK occupying the remaining
+disk. No full Pro partition map is established.
+
+For Base, the stock-only public [report #204, comment 8126452655](https://github.com/carmanspb/k2-unlocked/issues/204#issuecomment-8126452655)
+contains `hardware.json` in the attached
+[stock info ZIP](https://github.com/user-attachments/files/36897535/k2-stock-info.zip).
+The report was collected on stock 1.1.6.3 (separate from the stock 1.1.8.9
+rootfs used as the guest input); the source archive SHA-256 is
+`13b741fd4cdef36cdfc548c557f4e5d3af46d8746760eed55e0655d502c7e3a1`.
+Its `storage.devices` lists `mmcblk0` (15,273,600 512-byte logical
+sectors) and all 14 numbered partitions with their labels, start, size,
+device major/minor and detected filesystem type. The same owner's [#282](https://github.com/carmanspb/k2-unlocked/issues/282)
+corroborates the F021, C10, structure-0, DG4008 identity. The distinct #309
+trial establishes the four slot checks and a read-only UDISK result on
+its own printer; do not merge these observations into an install qualification.
+
+The Base fixture now uses the observed partition map, including p14 UDISK
+start 2,209,792 and length 13,063,775 sectors. Boot p4/p5 each have 32,768
+sectors; rootfs p6/p7 each have 614,400. It retains the stock filesystem
+recognition and device numbers as observations, not emulated block contents.
+The actual guest reports its own logical block size and device numbers
+separately; their numbering need not match the stock kernel. GPT type IDs,
+UUIDs, attributes, raw sectors, physical flash internals and the synthetic
+partition contents are not owner evidence. No raw report, owner data, serial,
+CID or other printer metadata is stored here.
 
 Reuses the Plus storage contract's sparse GPT builder, synthetic sentinel,
 real guest sysfs reader, original unmodified diagnostic, nonce/CRC record
 validation, and allocated-extent/byte preservation checks. Real kernel
-geometry must match the deliberately constructed synthetic fixture, then
-an independent slot contract checks only the four qualified starts/sizes.
-Wrong-slot shifts bootA by -2048 sectors: the real kernel must enumerate
-the changed partition and the qualified slot check must reject it without
-mounting the diagnostic. Duplicate UDISK label leaves the slot contract
+geometry must match the intentionally constructed fixture; for Base the
+clean case must also match the complete observed map. An independent slot
+contract checks the four qualified starts/sizes. For Pro wrong-slot shifts
+bootA by -2048 sectors as before. For Base the contiguous layout requires
+shortening bootA by 2048 sectors and advancing its start by 2048 to keep a
+valid non-overlapping GPT. The real kernel must enumerate the changed
+partition and the qualified slot check must reject it without mounting the
+diagnostic. Duplicate UDISK label leaves the slot contract
 valid: the original diagnostic must refuse the ambiguous mount. Clean
 cases must show `udisk=mounted-read-only`; protected ranges, GPT and
 synthetic UDISK data/extents must remain unchanged. The reference guest
@@ -45,11 +68,10 @@ uses a storage-only configuration, omits the unrelated touchscreen and
 Wi-Fi fixture, and makes no optical or wireless claims.
 
 Neither case emulates installing or restoring stock firmware; physical
-owner reports separately confirm restore. Full factory partition map
-qualification requires actual read-only owner sysfs `partition`, `start`,
-`size`, `dev`, and `PARTNAME` for each `/sys/class/block/mmcblk0p*` plus
-whole-disk size and logical block size. No raw blocks, identifiers,
-credentials, or personal disk contents required.
+owner reports separately confirm restore. The Base map remains a
+stock-observed sysfs partition map rather than a byte-for-byte factory GPT
+or confirmation of physical installation/upgrade. The Pro remainder remains
+unqualified until a comparable owner sysfs report is available.
 
 Run both storage capability profiles through the normal provisional audit:
 

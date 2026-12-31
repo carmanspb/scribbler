@@ -10,6 +10,9 @@
 #ifndef K2_STORAGE_PARTITIONS
 #define K2_STORAGE_PARTITIONS 14
 #endif
+#ifndef K2_STORAGE_REPORT_DEVICES
+#define K2_STORAGE_REPORT_DEVICES 0
+#endif
 
 static int line(const char *path, char *buf, size_t len)
 {
@@ -57,6 +60,14 @@ static int partition(unsigned i)
     }
     printf("K2_STORAGE partition=%u start=%s sectors=%s label=%s\n",
            i, start, size, label);
+#if K2_STORAGE_REPORT_DEVICES
+    char dev[32];
+    snprintf(path, sizeof(path), "%sdev", base);
+    if (line(path, dev, sizeof(dev))) {
+        return -1;
+    }
+    printf("K2_STORAGE dev partition=%u value=%s\n", i, dev);
+#endif
     return 0;
 }
 
@@ -74,6 +85,14 @@ int main(void)
         if (!line("/sys/class/block/mmcblk0/size", sectors, sizeof(sectors))
             && !access(last_partition, R_OK)) {
             printf("K2_STORAGE capacity=%s\n", sectors);
+#if K2_STORAGE_REPORT_DEVICES
+            char dev[32], logical[32];
+            if (line("/sys/class/block/mmcblk0/dev", dev, sizeof(dev)) ||
+                line("/sys/class/block/mmcblk0/queue/logical_block_size", logical, sizeof(logical))) {
+                goto failure;
+            }
+            printf("K2_STORAGE disk-dev=%s logical=%s\n", dev, logical);
+#endif
             for (unsigned i = 1; i <= K2_STORAGE_PARTITIONS; i++) {
                 if (partition(i)) {
                     goto failure;

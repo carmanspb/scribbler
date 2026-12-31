@@ -163,7 +163,7 @@ def setup(row,layout,stock,trial,case,nonce):
     return path,evidence,udisk_start,udisk_size
 
 
-def prepare(row,image,initramfs,*,model="k2-plus",panel=PANEL,partition_count=14):
+def prepare(row,image,initramfs,*,model="k2-plus",panel=PANEL,partition_count=14,report_devices=False):
     (row/'z').write_bytes(_common.check.payload(image))
     args=('console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 loglevel=8 '
           'maxcpus=1 root=/dev/mmcblk0p7 rootwait ro rootfstype=squashfs '
@@ -180,6 +180,7 @@ def prepare(row,image,initramfs,*,model="k2-plus",panel=PANEL,partition_count=14
         (folder/'dev').mkdir()
         subprocess.run(['arm-linux-gnueabihf-gcc','-Os','-static','-Wall','-Wextra','-Werror',
                         f'-DK2_STORAGE_PARTITIONS={partition_count}',
+                        *(['-DK2_STORAGE_REPORT_DEVICES=1'] if report_devices else []),
                         HERE/'storage-geometry-guest.c','-o',folder/'init'],check=True)
         with (row/'init.cpio').open('wb') as out:
             subprocess.run(['cpio','--quiet','-o','-H','newc','--owner=0:0'],
