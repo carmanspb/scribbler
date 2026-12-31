@@ -54,6 +54,8 @@ jobs:
           mkdir -p "$SCRIBBLER_WORK"
           git clone --depth 1 -b v11.1.3 https://github.com/qemu/qemu.git "$SCRIBBLER_WORK/qemu"
           bash build.sh k2-arm
+      - name: Check T113 UART FIFO capacity and register isolation
+        run: python3 tools/k2-kernel/uart-fcc-contract.py "$SCRIBBLER_WORK/build-arm/qemu-system-arm"
       - name: Obtain original frozen artifacts
         run: python3 tools/k2-kernel/fetch-panel-artifacts.py "$RUNNER_TEMP/panel-images"
       - name: Known physically visible kernel must render and handle taps
