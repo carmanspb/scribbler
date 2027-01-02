@@ -1,0 +1,475 @@
+diff --git a/hw/riscv/Kconfig b/hw/riscv/Kconfig
+index c03bcf8..cfd996f 100644
+--- a/hw/riscv/Kconfig
++++ b/hw/riscv/Kconfig
+@@ -171,3 +171,8 @@ config CREALITY_T113_C906
+     select SIFIVE_PLIC
+     select SERIAL_MM
+     select UNIMP
++
++config WCH_QINGKE_APP
++    bool
++    default y
++    depends on RISCV32
+diff --git a/hw/riscv/meson.build b/hw/riscv/meson.build
+index 04aa6b7..4400076 100644
+--- a/hw/riscv/meson.build
++++ b/hw/riscv/meson.build
+@@ -22,4 +22,6 @@ riscv_ss.add(when: 'CONFIG_MIPS_BOSTON_AIA', if_true: files('boston-aia.c'))
+ riscv_ss.add(when: 'CONFIG_K230', if_true: files('k230.c'))
+ riscv_ss.add(when: 'CONFIG_CREALITY_T113_C906', if_true: files('t113_c906.c'))
+ 
++riscv_ss.add(when: 'CONFIG_WCH_QINGKE_APP', if_true: files('wch_qingke_app.c'))
++
+ hw_arch += {'riscv': riscv_ss}
+diff --git a/target/riscv/cpu-qom.h b/target/riscv/cpu-qom.h
+index 1a28f13..e5edded 100644
+--- a/target/riscv/cpu-qom.h
++++ b/target/riscv/cpu-qom.h
+@@ -36,6 +36,8 @@
+ #define TYPE_RISCV_CPU_BASE128          RISCV_CPU_TYPE_NAME("x-rv128")
+ #define TYPE_RISCV_CPU_RV32I            RISCV_CPU_TYPE_NAME("rv32i")
+ #define TYPE_RISCV_CPU_RV32E            RISCV_CPU_TYPE_NAME("rv32e")
++#define TYPE_RISCV_CPU_QINGKE_V2        RISCV_CPU_TYPE_NAME("qingke-v2")
++#define TYPE_RISCV_CPU_QINGKE_V4        RISCV_CPU_TYPE_NAME("qingke-v4")
+ #define TYPE_RISCV_CPU_RV64I            RISCV_CPU_TYPE_NAME("rv64i")
+ #define TYPE_RISCV_CPU_RV64E            RISCV_CPU_TYPE_NAME("rv64e")
+ #define TYPE_RISCV_CPU_RVA22U64         RISCV_CPU_TYPE_NAME("rva22u64")
+diff --git a/target/riscv/cpu.c b/target/riscv/cpu.c
+index b04beee..9e968c4 100644
+--- a/target/riscv/cpu.c
++++ b/target/riscv/cpu.c
+@@ -960,6 +960,9 @@ bool riscv_cpu_has_work(CPUState *cs)
+      * Definition of the WFI instruction requires it to ignore the privilege
+      * mode and delegation registers, but respect individual enables
+      */
++    if (object_dynamic_cast(OBJECT(cpu), TYPE_RISCV_CPU_QINGKE_V2)) {
++        return qatomic_read(&cs->interrupt_request) & CPU_INTERRUPT_HARD;
++    }
+     return riscv_cpu_all_pending(env) != 0 ||
+         riscv_cpu_sirq_pending(env) != RISCV_EXCP_NONE ||
+         riscv_cpu_vsirq_pending(env) != RISCV_EXCP_NONE;
+@@ -980,6 +983,10 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
+     env->misa_mxl = mcc->def->misa_mxl_max;
+     env->priv = PRV_M;
+     env->mstatus &= ~(MSTATUS_MIE | MSTATUS_MPRV);
++    if (object_dynamic_cast(obj, TYPE_RISCV_CPU_QINGKE_V2)) {
++        /* V2 has machine mode only, including the MPP WARL field. */
++        env->mstatus = set_field(env->mstatus, MSTATUS_MPP, PRV_M);
++    }
+     if (env->misa_mxl > MXL_RV32) {
+         /*
+          * The reset status of SXL/UXL is undefined, but mstatus is WARL
+@@ -1009,6 +1016,14 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
+     env->mstatus = set_field(env->mstatus, MSTATUS_SBE, cpu->cfg.big_endian);
+     env->mstatus = set_field(env->mstatus, MSTATUS_UBE, cpu->cfg.big_endian);
+     env->mcause = 0;
++    env->wch_intsyscr = 0;
++    env->wch_corecfgr = 0;
++    memset(env->wch_pfic_enable, 0, sizeof(env->wch_pfic_enable));
++    memset(env->wch_pfic_pending, 0, sizeof(env->wch_pfic_pending));
++    memset(env->wch_pfic_level, 0, sizeof(env->wch_pfic_level));
++    memset(env->wch_pfic_priority, 0, sizeof(env->wch_pfic_priority));
++    env->wch_pfic_active = 0;
++    env->wch_pfic_enable[0] = 0xc; /* V2 manual: EXC and NMI enabled. */
+     env->miclaim = MIP_SGEIP;
+     env->pc = env->resetvec;
+     env->bins = 0;
+@@ -3333,6 +3348,22 @@ static const TypeInfo riscv_cpu_type_infos[] = {
+         .misa_mxl_max = MXL_RV32,
+         .misa_ext = RVE
+     ),
++    DEFINE_RISCV_CPU(TYPE_RISCV_CPU_QINGKE_V2, TYPE_RISCV_VENDOR_CPU,
++        .misa_mxl_max = MXL_RV32,
++        .misa_ext = RVE | RVC,
++        .priv_spec = PRIV_VERSION_1_10_0,
++        .cfg.max_satp_mode = VM_1_10_MBARE,
++        .cfg.ext_zicsr = true,
++        .cfg.ext_zifencei = true
++    ),
++    DEFINE_RISCV_CPU(TYPE_RISCV_CPU_QINGKE_V4, TYPE_RISCV_VENDOR_CPU,
++        .misa_mxl_max = MXL_RV32,
++        .misa_ext = RVI | RVM | RVA | RVC | RVF,
++        .priv_spec = PRIV_VERSION_1_10_0,
++        .cfg.max_satp_mode = VM_1_10_MBARE,
++        .cfg.ext_zicsr = true,
++        .cfg.ext_zifencei = true
++    ),
+ #endif
+ 
+ #if (defined(TARGET_RISCV64) && !defined(CONFIG_USER_ONLY))
+diff --git a/target/riscv/cpu.h b/target/riscv/cpu.h
+index a583f80..bdf1d7d 100644
+--- a/target/riscv/cpu.h
++++ b/target/riscv/cpu.h
+@@ -356,6 +356,13 @@ struct CPUArchState {
+     uint64_t scause;
+ 
+     uint64_t mtvec;
++    /* QingKe-specific startup CSRs, used by WCH CPU types only. */
++    uint32_t wch_intsyscr;
++    uint32_t wch_corecfgr;
++    /* V2 PFIC registers and one active HPE interrupt. */
++    uint32_t wch_pfic_enable[8], wch_pfic_pending[8], wch_pfic_level[8];
++    uint8_t wch_pfic_priority[256];
++    uint16_t wch_pfic_active;
+     uint64_t mepc;
+     uint64_t mcause;
+     uint64_t mtval;  /* since: priv-1.10.0 */
+@@ -681,6 +688,8 @@ void riscv_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
+ bool riscv_cpu_translate_for_debug(CPUState *cs, vaddr addr,
+                                    TranslateForDebugResult *result);
+ bool riscv_cpu_exec_interrupt(CPUState *cs, int interrupt_request);
++void wch_v2_pfic_update(CPURISCVState *env);
++target_ulong wch_v2_pfic_return(CPURISCVState *env);
+ void riscv_cpu_swap_hypervisor_regs(CPURISCVState *env);
+ int riscv_cpu_claim_interrupts(RISCVCPU *cpu, uint64_t interrupts);
+ uint64_t riscv_cpu_update_mip(CPURISCVState *env, uint64_t mask,
+diff --git a/target/riscv/tcg/cpu_helper.c b/target/riscv/tcg/cpu_helper.c
+index 8f1c84f..1c88ae1 100644
+--- a/target/riscv/tcg/cpu_helper.c
++++ b/target/riscv/tcg/cpu_helper.c
+@@ -408,6 +408,133 @@ static int riscv_cpu_local_irq_pending(CPURISCVState *env)
+     return RISCV_EXCP_NONE;
+ }
+ 
++/*
++ * QingKe V2 manual sections 2.2-2.4, 3.1-3.4: PFIC pointer vectors,
++ * priority ranking, and 48-byte HPE frame. Start with one active IRQ.
++ * A real nested preemption is rejected explicitly, not ignored.
++ */
++#define WCH_MPOP (1u << 23)
++#define WCH_MPPOP (1u << 24)
++
++static int wch_v2_pfic_next(CPURISCVState *env)
++{
++    int irq = 0;
++
++    for (int i = 12; i < 256; i++) {
++        uint32_t mask = 1u << (i % 32);
++        uint32_t pending = env->wch_pfic_level[i / 32] |
++                           env->wch_pfic_pending[i / 32];
++
++        if (!(env->wch_pfic_enable[i / 32] & mask & pending)) {
++            continue;
++        }
++        if (env->wch_pfic_active &&
++            (!(env->wch_intsyscr & 2) ||
++             (env->wch_pfic_priority[i] & 0x80) >=
++             (env->wch_pfic_priority[env->wch_pfic_active] & 0x80))) {
++            continue;
++        }
++        if (!irq || env->wch_pfic_priority[i] < env->wch_pfic_priority[irq]) {
++            irq = i;
++        }
++    }
++    return irq;
++}
++
++void wch_v2_pfic_update(CPURISCVState *env)
++{
++    CPUState *cs = env_cpu(env);
++
++    if (wch_v2_pfic_next(env)) {
++        cpu_interrupt(cs, CPU_INTERRUPT_HARD);
++    } else {
++        cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
++    }
++}
++
++static const unsigned wch_v2_saved[] = {1, 5, 6, 7, 10, 11, 12, 13, 14, 15};
++
++static bool wch_v2_pfic_enter(CPURISCVState *env)
++{
++    CPUState *cs = env_cpu(env);
++    int irq = wch_v2_pfic_next(env);
++    MemTxResult result;
++    target_ulong sp = env->gpr[2], handler;
++
++    if (!irq || !(env->mstatus & MSTATUS_MIE)) {
++        return false;
++    }
++    if (env->wch_pfic_active) {
++        cpu_abort(cs, "QingKe V2 nested PFIC preemption not yet implemented\n");
++    }
++    if ((env->mtvec & 3) != 3 || !(env->wch_intsyscr & 1) ||
++        sp < 0x20000030 || sp > 0x20000800 || (sp & 3)) {
++        cpu_abort(cs, "QingKe V2 unsupported PFIC/HPE configuration\n");
++    }
++    handler = address_space_ldl_le(cs->as, (env->mtvec & ~3) + 4 * irq,
++                                   MEMTXATTRS_UNSPECIFIED, &result);
++    if (result != MEMTX_OK || handler & 1 || handler >= 0x4000) {
++        cpu_abort(cs, "QingKe V2 invalid PFIC handler address\n");
++    }
++    for (int i = 0; i < ARRAY_SIZE(wch_v2_saved); i++) {
++        address_space_stl_le(cs->as, sp - 4 * (i + 1),
++                             env->gpr[wch_v2_saved[i]],
++                             MEMTXATTRS_UNSPECIFIED, &result);
++        if (result != MEMTX_OK) {
++            cpu_abort(cs, "QingKe V2 HPE stack write failed\n");
++        }
++    }
++    env->gpr[2] = sp - 48;
++    env->mepc = env->pc;
++    env->mcause = (1u << 31) | irq;
++    env->mstatus = set_field(env->mstatus, MSTATUS_MPIE, 1);
++    env->mstatus = set_field(env->mstatus, MSTATUS_MPP, PRV_M);
++    env->mstatus &= ~WCH_MPPOP;
++    env->mstatus |= WCH_MPOP;
++    if (!(env->wch_intsyscr & 2)) {
++        env->mstatus &= ~MSTATUS_MIE;
++    }
++    env->wch_pfic_active = irq;
++    env->wch_pfic_pending[irq / 32] &= ~(1u << (irq % 32));
++    env->pc = handler;
++    wch_v2_pfic_update(env);
++    return true;
++}
++
++target_ulong wch_v2_pfic_return(CPURISCVState *env)
++{
++    CPUState *cs = env_cpu(env);
++    MemTxResult result;
++    target_ulong sp = env->gpr[2], ret = env->mepc;
++    bool locked = bql_locked();
++
++    if (!locked) {
++        bql_lock();
++    }
++    if (!(env->mstatus & WCH_MPOP) || sp < 0x20000000 ||
++        sp > 0x200007d0 || (sp & 3)) {
++        cpu_abort(cs, "QingKe V2 unsupported HPE return configuration\n");
++    }
++    sp += 48;
++    for (int i = 0; i < ARRAY_SIZE(wch_v2_saved); i++) {
++        env->gpr[wch_v2_saved[i]] = address_space_ldl_le(
++            cs->as, sp - 4 * (i + 1), MEMTXATTRS_UNSPECIFIED, &result);
++        if (result != MEMTX_OK) {
++            cpu_abort(cs, "QingKe V2 HPE stack read failed\n");
++        }
++    }
++    env->gpr[2] = sp;
++    env->mstatus = set_field(env->mstatus, MSTATUS_MIE,
++                            get_field(env->mstatus, MSTATUS_MPIE));
++    env->mstatus &= ~(WCH_MPOP | WCH_MPPOP);
++    env->wch_pfic_active = 0;
++    wch_v2_pfic_update(env);
++    if (!locked) {
++        bql_unlock();
++    }
++    return ret;
++}
++
+ bool riscv_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+ {
+     uint32_t mask = CPU_INTERRUPT_HARD | CPU_INTERRUPT_RNMI;
+@@ -415,6 +542,9 @@ bool riscv_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+     if (interrupt_request & mask) {
+         RISCVCPU *cpu = RISCV_CPU(cs);
+         CPURISCVState *env = &cpu->env;
++        if (object_dynamic_cast(OBJECT(cpu), TYPE_RISCV_CPU_QINGKE_V2)) {
++            return wch_v2_pfic_enter(env);
++        }
+         int interruptno = riscv_cpu_local_irq_pending(env);
+         if (interruptno >= 0) {
+             cs->exception_index = RISCV_EXCP_INT_FLAG | interruptno;
+@@ -2368,6 +2498,12 @@ void riscv_cpu_do_interrupt(CPUState *cs)
+          * For RNMI exception, program counter is set to the RNMI exception
+          * trap handler address.
+          */
++        if ((env->mtvec & 3) == 3 &&
++            (object_dynamic_cast(OBJECT(cpu), TYPE_RISCV_CPU_QINGKE_V2) ||
++             object_dynamic_cast(OBJECT(cpu), TYPE_RISCV_CPU_QINGKE_V4))) {
++            cpu_abort(CPU(cpu), "QingKe PFIC trap not implemented: cause=%u\n",
++                      (unsigned)cause);
++        }
+         if (nnmi_excep) {
+             env->pc = env->rnmi_excpvec;
+         } else {
+diff --git a/target/riscv/tcg/csr.c b/target/riscv/tcg/csr.c
+index b24a344..9f9c720 100644
+--- a/target/riscv/tcg/csr.c
++++ b/target/riscv/tcg/csr.c
+@@ -3081,11 +3081,66 @@ static RISCVException read_mtvec(CPURISCVState *env, int csrno,
+     return RISCV_EXCP_NONE;
+ }
+ 
++static bool is_qingke(CPURISCVState *env)
++{
++    Object *obj = OBJECT(env_archcpu(env));
++
++    return object_dynamic_cast(obj, TYPE_RISCV_CPU_QINGKE_V2) ||
++           object_dynamic_cast(obj, TYPE_RISCV_CPU_QINGKE_V4);
++}
++
++static RISCVException wch_csr(CPURISCVState *env, int csrno)
++{
++    if (!is_qingke(env) || env->priv != PRV_M ||
++        (csrno == 0xbc0 && !object_dynamic_cast(OBJECT(env_archcpu(env)),
++                                               TYPE_RISCV_CPU_QINGKE_V4))) {
++        return RISCV_EXCP_ILLEGAL_INST;
++    }
++    return RISCV_EXCP_NONE;
++}
++
++static RISCVException read_wch_csr(CPURISCVState *env, int csrno,
++                                   target_ulong *val)
++{
++    *val = csrno == 0x804 ? env->wch_intsyscr : env->wch_corecfgr;
++    return RISCV_EXCP_NONE;
++}
++
++static RISCVException write_wch_csr(CPURISCVState *env, int csrno,
++                                    target_ulong val, uintptr_t ra)
++{
++    /* WCH SDK startup explicitly configures hardware nesting/stack (804)
++     * and, on V4, prediction/pipelining (bc0). Timing is not modeled.
++     * No interrupt may execute with these settings until PFIC and the
++     * hardware stack are implemented.
++     */
++    if (csrno == 0x804) {
++        /* V2 manual table INTSYSCR, bits [2:0]. The V4F manual adds
++         * control [5:3] and read-only preemption status [15:8].
++         */
++        if (object_dynamic_cast(OBJECT(env_archcpu(env)),
++                                TYPE_RISCV_CPU_QINGKE_V4)) {
++            static const uint32_t nesting[] = {0, 0x80, 0xc0, 0xe0};
++            env->wch_intsyscr = (val & 0x3f) |
++                ((val & 2) ? nesting[(val >> 2) & 3] << 8 : 0);
++        } else {
++            env->wch_intsyscr = val & 7;
++        }
++    } else {
++        /* Only the published V4 startup configuration is implemented. */
++        if (val != 0x1f) {
++            return RISCV_EXCP_ILLEGAL_INST;
++        }
++        env->wch_corecfgr = val;
++    }
++    return RISCV_EXCP_NONE;
++}
++
+ static RISCVException write_mtvec(CPURISCVState *env, int csrno,
+                                   target_ulong val, uintptr_t ra)
+ {
+     /* bits [1:0] encode mode; 0 = direct, 1 = vectored, 2 >= reserved */
+-    if ((val & 3) < 2) {
++    if ((val & 3) < 2 || ((val & 3) == 3 && is_qingke(env))) {
+         env->mtvec = val;
+     } else {
+         qemu_log_mask(LOG_UNIMP, "CSR_MTVEC: reserved mode not supported\n");
+@@ -6047,6 +6102,8 @@ riscv_csr_operations csr_ops[CSR_TABLE_SIZE] = {
+     [CSR_MEDELEG]     = { "medeleg",    smode,   read_medeleg, write_medeleg },
+     [CSR_MIE]         = { "mie",        any,   NULL, NULL,   rmw_mie       },
+     [CSR_MTVEC]       = { "mtvec",      any,   read_mtvec,   write_mtvec   },
++    [0x804]           = { "wch-intsyscr", wch_csr, read_wch_csr, write_wch_csr },
++    [0xbc0]           = { "wch-corecfgr", wch_csr, read_wch_csr, write_wch_csr },
+     [CSR_MCOUNTEREN]  = { "mcounteren", umode, read_mcounteren,
+                           write_mcounteren                                 },
+ 
+diff --git a/target/riscv/tcg/op_helper.c b/target/riscv/tcg/op_helper.c
+index 3e94005..5653158 100644
+--- a/target/riscv/tcg/op_helper.c
++++ b/target/riscv/tcg/op_helper.c
+@@ -432,6 +432,12 @@ target_ulong helper_mret(CPURISCVState *env)
+ 
+     check_ret_from_m_mode(env, retpc, prev_priv, ra);
+ 
++    if (object_dynamic_cast(OBJECT(env_archcpu(env)),
++                            TYPE_RISCV_CPU_QINGKE_V2) &&
++        env->wch_pfic_active) {
++        return wch_v2_pfic_return(env);
++    }
++
+     bool prev_virt = !!(get_field(env->mstatus, MSTATUS_MPV) &&
+                      (prev_priv != PRV_M));
+     mstatus = set_field(mstatus, MSTATUS_MIE,
+diff --git a/target/riscv/tcg/translate.c b/target/riscv/tcg/translate.c
+index 9684dbe..8168a4b 100644
+--- a/target/riscv/tcg/translate.c
++++ b/target/riscv/tcg/translate.c
+@@ -65,6 +65,7 @@ typedef struct DisasContext {
+     RISCVMXL address_xl;
+     uint32_t misa_ext;
+     uint32_t opcode;
++    bool wch_xw;
+     RISCVExtStatus mstatus_fs;
+     RISCVExtStatus mstatus_vs;
+     uint32_t mem_idx;
+@@ -1244,6 +1245,57 @@ const RISCVDecoder decoder_table[] = {
+ 
+ const size_t decoder_table_size = ARRAY_SIZE(decoder_table);
+ 
++/*
++ * WCH XW compressed unsigned loads and stores. The encodings overlap
++ * standard D and Zcb, so only choose them for the QingKe CPU models.
++ * The offsets follow LLVM RISCVInstrInfoXwch.td and its MC encoding tests.
++ * Reuse the ordinary load/store translators after decoding operands.
++ */
++static bool decode_wch_xw(DisasContext *ctx, uint16_t insn)
++{
++    int reg = 8 + extract32(insn, 2, 3);
++    int base = 8 + extract32(insn, 7, 3);
++    int imm;
++    bool store, half;
++
++    if ((insn & 0xf803) == 0x8000) {
++        int op = extract32(insn, 5, 2);
++
++        base = 2;
++        half = op & 1;
++        store = op & 2;
++        imm = half ? (extract32(insn, 8, 3) << 1) |
++                     (extract32(insn, 7, 1) << 4) :
++                     extract32(insn, 7, 4);
++    } else {
++        switch (insn & 0xe003) {
++        case 0x2000:
++        case 0xa000:
++        case 0x2002:
++        case 0xa002:
++            break;
++        default:
++            return false;
++        }
++        store = insn & 0x8000;
++        half = insn & 2;
++        imm = (extract32(insn, 5, 2) << 1) |
++              (extract32(insn, 10, half ? 3 : 2) << 3);
++        if (!half) {
++            imm |= extract32(insn, 12, 1);
++        }
++    }
++
++    if (store) {
++        arg_sb a = { .rs1 = base, .rs2 = reg, .imm = imm };
++
++        return half ? trans_sh(ctx, &a) : trans_sb(ctx, &a);
++    }
++    arg_lbu a = { .rs1 = base, .rd = reg, .imm = imm };
++
++    return half ? trans_lhu(ctx, &a) : trans_lbu(ctx, &a);
++}
++
+ static void decode_opc(CPURISCVState *env, DisasContext *ctx)
+ {
+     uint32_t opcode;
+@@ -1276,6 +1328,9 @@ static void decode_opc(CPURISCVState *env, DisasContext *ctx)
+     /* Check for compressed insn */
+     if (ctx->cur_insn_len == 2) {
+         ctx->opcode = (uint16_t)opcode;
++        if (ctx->wch_xw && decode_wch_xw(ctx, opcode)) {
++            return;
++        }
+         /*
+          * The Zca extension is added as way to refer to instructions in the C
+          * extension that do not include the floating-point loads and stores
+@@ -1324,6 +1379,8 @@ static void riscv_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
+     ctx->misa_ext = env->misa_ext;
+     ctx->frm = -1;  /* unknown rounding mode */
+     ctx->cfg_ptr = &(cpu->cfg);
++    ctx->wch_xw = object_dynamic_cast(OBJECT(cpu), TYPE_RISCV_CPU_QINGKE_V2) ||
++                  object_dynamic_cast(OBJECT(cpu), TYPE_RISCV_CPU_QINGKE_V4);
+     ctx->vill = FIELD_EX32(tb_flags, TB_FLAGS, VILL);
+     ctx->sew = FIELD_EX32(tb_flags, TB_FLAGS, SEW);
+     ctx->lmul = sextract32(FIELD_EX32(tb_flags, TB_FLAGS, LMUL), 0, 3);
