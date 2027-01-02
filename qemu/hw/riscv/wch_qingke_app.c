@@ -39,6 +39,7 @@ struct WCHAppState {
     QEMUTimer *tim2_timer;
     uint16_t tim2[0x4c / 4 + 1], tim2_psc;
     int64_t tim2_anchor;
+    uint64_t tim2_paused_ns;
     CharFrontend uart_chr;
     uint16_t usart[7], uart_rx;
     int strap_level;
@@ -101,6 +102,7 @@ static const MemoryRegionOps missing_ops = {
  */
 static void v003_uart_check_irq(WCHAppState *s);
 static void v003_tim2_reset(WCHAppState *s);
+static void v003_tim2_clock_gate(WCHAppState *s, uint32_t value);
 
 static uint64_t v003_rcc_read(void *opaque, hwaddr offset, unsigned size)
 {
@@ -186,8 +188,10 @@ static void v003_rcc_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case 0x14:
     case 0x18:
-    case 0x1c:
         rcc[offset / 4] = value;
+        break;
+    case 0x1c:
+        v003_tim2_clock_gate(s, value);
         break;
     default:
         missing_write(opaque, 0x21000 + offset, value, size);
@@ -552,13 +556,18 @@ static uint64_t v003_tim2_elapsed(WCHAppState *s)
     return muldiv64(ns, v003_hclk(s), 1000000000u) / (s->tim2_psc + 1);
 }
 
+static bool v003_tim2_running(WCHAppState *s)
+{
+    return (s->tim2[0] & 1) && (s->rcc[7] & 1) && !(s->rcc[4] & 1);
+}
+
 static void v003_tim2_arm(WCHAppState *s)
 {
     uint32_t ticks = (uint32_t)s->tim2[11] + 1 - s->tim2[9];
     uint64_t ns;
 
     timer_del(s->tim2_timer);
-    if (!(s->tim2[0] & 1) || !(s->rcc[7] & 1) || (s->rcc[4] & 1)) {
+    if (!v003_tim2_running(s)) {
         return;
     }
     ns = muldiv64(ticks * (uint64_t)(s->tim2_psc + 1),
@@ -566,10 +575,43 @@ static void v003_tim2_arm(WCHAppState *s)
     timer_mod_ns(s->tim2_timer, s->tim2_anchor + ns);
 }
 
+/* CH32V003 RM 3.4.8: TIM2EN gates the module clock, not reset.
+ * Preserve the counter and elapsed fractional tick in this functional
+ * clock model, and do not emit an update while the gate is closed.
+ */
+static void v003_tim2_clock_gate(WCHAppState *s, uint32_t value)
+{
+    bool enabled = s->rcc[7] & 1;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (enabled && !(value & 1)) {
+        if (v003_tim2_running(s)) {
+            uint64_t ticks = muldiv64(now - s->tim2_anchor, v003_hclk(s),
+                                      1000000000u) / (s->tim2_psc + 1);
+            uint64_t whole_ns = muldiv64(ticks * (s->tim2_psc + 1ULL),
+                                         1000000000u, v003_hclk(s));
+
+            s->tim2[9] = (s->tim2[9] + ticks) %
+                         ((uint32_t)s->tim2[11] + 1);
+            s->tim2_paused_ns = now - s->tim2_anchor - whole_ns;
+        }
+        timer_del(s->tim2_timer);
+    }
+    s->rcc[7] = value;
+    if (!enabled && (value & 1)) {
+        s->tim2_anchor = now - s->tim2_paused_ns;
+        s->tim2_paused_ns = 0;
+        v003_tim2_arm(s);
+    }
+}
+
 static void v003_tim2_update(void *opaque)
 {
     WCHAppState *s = opaque;
 
+    if (!v003_tim2_running(s)) {
+        return;
+    }
     s->tim2[9] = 0;
     s->tim2_anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->tim2_psc = s->tim2[10];
@@ -588,6 +630,7 @@ static void v003_tim2_reset(WCHAppState *s)
     memset(s->tim2, 0, sizeof(s->tim2));
     s->tim2[11] = 0xffff;
     s->tim2_psc = 0;
+    s->tim2_paused_ns = 0;
     s->tim2_anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     timer_del(s->tim2_timer);
     v003_tim2_irq(s);
@@ -600,7 +643,7 @@ static uint64_t v003_tim2_read(void *opaque, hwaddr offset, unsigned size)
     if ((offset & 3) || offset >= 0x30) {
         return missing_read(opaque, offset, size);
     }
-    if (offset == 0x24 && (s->tim2[0] & 1)) {
+    if (offset == 0x24 && v003_tim2_running(s)) {
         return (s->tim2[9] + v003_tim2_elapsed(s)) %
                ((uint32_t)s->tim2[11] + 1);
     }
@@ -621,6 +664,7 @@ static void v003_tim2_write(void *opaque, hwaddr offset, uint64_t value,
             s->tim2[9] = v003_tim2_read(s, 0x24, 2);
         }
         s->tim2[0] = value;
+        s->tim2_paused_ns = 0;
         s->tim2_anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         v003_tim2_arm(s);
         break;
@@ -651,6 +695,7 @@ static void v003_tim2_write(void *opaque, hwaddr offset, uint64_t value,
         if (value & 1) {
             s->tim2[9] = 0;
             s->tim2_psc = s->tim2[10];
+            s->tim2_paused_ns = 0;
             s->tim2_anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
             if (!(s->tim2[0] & 6)) {
                 s->tim2[4] |= 1;
@@ -667,6 +712,7 @@ static void v003_tim2_write(void *opaque, hwaddr offset, uint64_t value,
         }
         s->tim2[offset / 4] = value;
         if (offset == 0x24) {
+            s->tim2_paused_ns = 0;
             s->tim2_anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         }
         v003_tim2_arm(s);

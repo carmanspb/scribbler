@@ -153,6 +153,68 @@ def irq_program():
     return data
 
 
+def timer_gate_program():
+    # Deterministic virtual instruction clock. The active loop advances
+    # TIM2 partway toward ARR; the gated loop exceeds a full period.
+    # Assert no counter advance or fresh UIF/IRQ until reenabled.
+    code = []
+    branches = []
+    lower = []
+
+    def compare(a, b):
+        branches.append((len(code), a, b))
+        code.append(0)
+
+    def wait(reg, count):
+        code.extend((lui(reg, count), addi(reg, reg, -1), bne(reg, 0, -4)))
+
+    code.extend((
+        lui(5, 0x40000000), lui(6, 0x40021000),
+        store(0, 6, 4), addi(7, 0, 1), store(7, 6, 0x1c),
+        addi(9, 0, 999), store(9, 5, 0x2c), store(0, 5, 0x28),
+        store(7, 5, 0x14), store(0, 5, 0x10),
+        store(7, 5, 0xc), store(7, 5, 0),
+    ))
+    wait(10, 0x1000)
+    code.extend((store(0, 6, 0x1c), load(11, 5, 0x24, 2)))
+    # Counter must have advanced but not wrapped. The explicit zero
+    # comparison branches to failure only when actually zero.
+    code.append(bne(11, 0, 8))
+    branches.append((len(code), 0, 0))
+    code.append(0)  # unconditional failure patched below
+    wait(10, 0x20000)
+    code.extend((load(12, 5, 0x24, 2), load(13, 5, 0x10, 2)))
+    compare(11, 12)
+    compare(13, 0)
+    code.extend((lui(14, 0xe000e000), load(13, 14, 0x24, 2)))
+    compare(13, 0)  # no TIM2 pending interrupt
+    code.extend((load(13, 5, 0, 2),))
+    compare(13, 7)
+    code.extend((store(7, 6, 0x1c), load(12, 5, 0x24, 2)))
+    lower.append((len(code), 12, 11))
+    code.append(0)  # resumed counter must not restart from zero
+    wait(10, 0x20000)
+    code.extend((load(13, 5, 0x10, 2),))
+    compare(13, 7)
+    code.extend((load(13, 14, 0x24, 2), addi(15, 0, 64)))
+    compare(13, 15)  # TIM2 IRQ38 is now pending
+    # Stopped counter must remain stopped across gate cycling too.
+    code.extend((store(0, 5, 0), store(0, 5, 0x10),
+                 store(0, 6, 0x1c), store(7, 6, 0x1c)))
+    wait(10, 0x20000)
+    code.extend((load(13, 5, 0x10, 2),))
+    compare(13, 0)
+    code.append(load(9, 5, 0x100, 2))
+    fail = len(code)
+    code.append(load(9, 5, 0x104, 2))
+    for index, a, b in branches:
+        code[index] = jal((fail - index) * 4) if a == b == 0 else \
+            bne(a, b, (fail - index) * 4)
+    for index, a, b in lower:
+        code[index] = (bne(a, b, (fail - index) * 4) & ~(7 << 12)) | (6 << 12)
+    return struct.pack("<" + "I" * len(code), *code)
+
+
 def run(qemu):
     with tempfile.TemporaryDirectory(prefix="wch-app-test-") as scratch:
         path = Path(scratch) / "synthetic.bin"
@@ -175,6 +237,16 @@ def run(qemu):
             raise RuntimeError(f"V2 PFIC/HPE test: {proc.returncode}: "
                                f"{proc.stdout!r}: {proc.stderr}")
         print("wch-v003-app: PFIC/HPE IRQ and guest-emitted UART byte passed")
+
+        path.write_bytes(timer_gate_program())
+        proc = subprocess.run(
+            [str(qemu), "-M", "wch-v003-app", "-kernel", str(path),
+             "-nographic", "-monitor", "none", "-serial", "none",
+             "-icount", "shift=0,align=off,sleep=off", "-no-reboot"],
+            capture_output=True, text=True, timeout=3)
+        if proc.returncode != 1 or "read offset 0x100 size 4" not in proc.stderr:
+            raise RuntimeError(f"TIM2 gate test: {proc.returncode}: {proc.stderr}")
+        print("wch-v003-app: TIM2 clock gate pause/resume controls passed")
 
 
 if __name__ == "__main__":
