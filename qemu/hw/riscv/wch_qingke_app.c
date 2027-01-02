@@ -732,6 +732,14 @@ static void wch_uart_write(void *opaque, hwaddr offset, uint64_t value,
     if ((offset & 3) || index >= ARRAY_SIZE(s->usart)) {
         missing_write(opaque, s->uart_base - 0x40000000 + offset, value, size);
     }
+    if (s->uart_idle_timer && timer_pending(s->uart_idle_timer) &&
+        ((index == 2 && value != s->usart[2]) ||
+         (index == 3 && ((value ^ s->usart[3]) & 0x1400) &&
+          (value & (USART_UE | USART_RE)) == (USART_UE | USART_RE)) ||
+         (index == 4 && ((value ^ s->usart[4]) & 0x3000)))) {
+        error_report("wch-app: changing USART3 frame format during RX idle interval unsupported");
+        exit(EXIT_FAILURE);
+    }
     switch (index) {
     case 0:
         /* These status flags support software clearing by writing zero. */
@@ -1414,6 +1422,18 @@ static void v30x_rcc_write(void *opaque, hwaddr offset, uint64_t value,
         rcc[offset / 4] = value;
         break;
     case 0x10:
+        if (value & (1u << 18)) {
+            memset(s->usart, 0, sizeof(s->usart));
+            s->usart[0] = USART_TC | USART_TXE;
+            s->uart_rx = 0;
+            s->uart_status_seen = false;
+            timer_del(s->uart_idle_timer);
+            wch_uart_check_irq(s);
+        }
+        if ((value & (1u << 11)) && s->wwdg_running) {
+            error_report("wch-app: resetting active V30x WWDG unsupported");
+            exit(EXIT_FAILURE);
+        }
         for (int i = 0; i < ARRAY_SIZE(s->gp); ++i) {
             if (value & (1u << i)) {
                 v30_gp_reset(&s->gp[i]);
@@ -2267,12 +2287,16 @@ static void v30_tim1_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (running) {
         v30_tim1_check_mode(s);
-        if (offset >= 0x34 && offset <= 0x40) {
-            unsigned ch = (offset - 0x34) / 4;
-            if (!(r[6 + ch / 2] & (8u << ((ch % 2) * 8)))) {
+    }
+    if (offset >= 0x34 && offset <= 0x40) {
+        unsigned ch = (offset - 0x34) / 4;
+        if (!(r[6 + ch / 2] & (8u << ((ch % 2) * 8)))) {
+            if (running) {
                 error_report("wch-app: live non-preloaded TIM1 compare");
                 exit(EXIT_FAILURE);
             }
+            /* No preload: CCR is active immediately, also while stopped. */
+            s->tim1_compare[ch] = value;
         }
     }
     if (offset == 0xc) {
@@ -2617,13 +2641,23 @@ static void v30_gp_write(void *opaque, hwaddr offset, uint64_t value,
         v30_gp_arm(t);
         return;
     }
+    if (running && (offset == 8 || offset == 0x18 || offset == 0x1c ||
+                    offset == 0x20) && value != r[offset / 4]) {
+        error_report("wch-app: changing active TIM%u input mode unsupported", 2 + t->id);
+        exit(EXIT_FAILURE);
+    }
     r[offset / 4] = value;
     if (running) {
         v30_gp_check_mode(t);
-        if (offset == 0x2c && !(r[0] & 0x80)) {
+    }
+    /* Unbuffered ARR writes take effect even while CEN is clear. */
+    if (offset == 0x2c && !(r[0] & 0x80)) {
+        if (running) {
             t->count = v30_gp_now(t);
-            t->active_arr = r[11];
             t->anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        }
+        t->active_arr = r[11];
+        if (running) {
             v30_gp_arm(t);
         }
     }

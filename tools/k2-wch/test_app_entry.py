@@ -250,12 +250,14 @@ def uart_idle_program():
         addi(6, 0, 0x10), load(9, 5, 0, 2), andi(9, 9, 0x10),
         bne(9, 6, -8), load(9, 5, 4, 2), load(9, 5, 0, 2),
         andi(9, 9, 0x10), 0, load(9, 8, 0, 4), addi(6, 0, 0x52), 0,
+        lui(7, 0x40021000), lui(6, 0x40000), store(6, 7, 0x10),
+        load(9, 5, 0xc, 2), 0, load(9, 5, 0, 2), addi(6, 0, 0xc0), 0,
         lui(8, 0x40000000), load(9, 8, 0x100, 2),
     ]
     fail = len(code)
     code.extend((lui(8, 0x40000000), load(9, 8, 0x104, 2)))
-    code[37] = bne(9, 0, (fail - 37) * 4)
-    code[40] = bne(9, 6, (fail - 40) * 4)
+    for index, expected in ((37, 0), (40, 6), (45, 0), (48, 6)):
+        code[index] = bne(9, expected, (fail - index) * 4)
     return struct.pack("<" + "I" * len(code), *code)
 
 
@@ -287,7 +289,26 @@ def tim1_pause_program():
     return struct.pack("<" + "I" * len(code), *code)
 
 
-def gp_timer_guard_program(clock_gate=False):
+def gp_stopped_arr_program():
+    # Load the prescaler while stopped, then write an unbuffered ARR=3.
+    # CEN must cause a UIF within the bounded loop, not use reset ARR=65535.
+    code = [
+        lui(7, 0x40021000), lui(6, 0x0029c000), addi(6, 6, 0x400),
+        store(6, 7, 4), lui(6, 0x01010000), addi(6, 6, 0x83),
+        store(6, 7, 0), lui(6, 0x0029c000), addi(6, 6, 0x402),
+        store(6, 7, 4), addi(6, 0, 1), store(6, 7, 0x1c),
+        lui(5, 0x40000000), addi(6, 0, 1000), store(6, 5, 0x28),
+        addi(6, 0, 1), store(6, 5, 0x14), store(0, 5, 0x10),
+        addi(6, 0, 3), store(6, 5, 0x2c), addi(6, 0, 1), store(6, 5, 0),
+        addi(10, 0, 1000), load(9, 5, 0x10, 2), andi(9, 9, 1),
+        0, addi(10, 10, -1), bne(10, 0, -16),
+        load(9, 5, 0x104, 2), load(9, 5, 0x100, 2),
+    ]
+    code[25] = bne(9, 0, (29 - 25) * 4)
+    return struct.pack("<" + "I" * len(code), *code)
+
+
+def gp_timer_guard_program(clock_gate=False, mode_change=False):
     # Functional negative control: unsupported dynamic clock gating or
     # a counter outside its active ARR must stop instead of scheduling
     # an invented timer event after unsigned arithmetic underflow.
@@ -302,7 +323,9 @@ def gp_timer_guard_program(clock_gate=False):
     if not clock_gate:
         code.extend((addi(6, 0, 5), store(6, 5, 0x24)))
     code.extend((addi(6, 0, 1), store(6, 5, 0)))
-    if clock_gate:
+    if mode_change:
+        code.extend((addi(6, 0, 7), store(6, 5, 8)))
+    elif clock_gate:
         code.extend((store(0, 7, 0x1c),))
     code.extend((load(9, 5, 0x104, 2),))
     return struct.pack("<" + "I" * len(code), *code)
@@ -482,7 +505,7 @@ def run(qemu):
                 "read offset 0x100 size 4" not in proc.stderr):
             raise RuntimeError(f"V30x UART idle: {proc.returncode}: "
                                f"{proc.stdout!r}: {proc.stderr}")
-        print("wch-v30x-app: RX DMA and USART IDLE set/clear passed")
+        print("wch-v30x-app: RX DMA, USART IDLE set/clear and peripheral reset passed")
 
         path.write_bytes(tim1_pause_program())
         proc = subprocess.run(
@@ -494,10 +517,21 @@ def run(qemu):
             raise RuntimeError(f"V30x TIM1 pause/resume: {proc.returncode}: {proc.stderr}")
         print("wch-v30x-app: center-aligned TIM1 pause/resume preserves down-count")
 
-        for clock_gate, message in (
-                (False, "TIM2 counter exceeds active ARR"),
-                (True, "dynamic active V30x clock change unsupported")):
-            path.write_bytes(gp_timer_guard_program(clock_gate))
+        path.write_bytes(gp_stopped_arr_program())
+        proc = subprocess.run(
+            [str(qemu), "-M", "wch-v30x-app,pll-variant=other",
+             "-kernel", str(path), "-nographic", "-monitor", "none",
+             "-serial", "none", "-no-reboot", "-icount", "shift=6"],
+            capture_output=True, text=True, timeout=3)
+        if proc.returncode != 1 or "read offset 0x100 size 4" not in proc.stderr:
+            raise RuntimeError(f"V30x stopped ARR: {proc.returncode}: {proc.stderr}")
+        print("wch-v30x-app: unbuffered ARR write while stopped updates active period")
+
+        for clock_gate, mode_change, message in (
+                (False, False, "TIM2 counter exceeds active ARR"),
+                (True, False, "dynamic active V30x clock change unsupported"),
+                (True, True, "changing active TIM2 input mode unsupported")):
+            path.write_bytes(gp_timer_guard_program(clock_gate, mode_change))
             proc = subprocess.run(
                 [str(qemu), "-M", "wch-v30x-app,pll-variant=other",
                  "-kernel", str(path), "-nographic", "-monitor", "none",
@@ -505,7 +539,7 @@ def run(qemu):
                 capture_output=True, text=True, timeout=3)
             if proc.returncode != 1 or message not in proc.stderr:
                 raise RuntimeError(f"V30x timer guard: {proc.returncode}: {proc.stderr}")
-        print("wch-v30x-app: invalid active timer count and clock gate rejected")
+        print("wch-v30x-app: invalid active timer count, clock gate and mode change rejected")
 
         path.write_bytes(adc_reset_program())
         proc = subprocess.run(
