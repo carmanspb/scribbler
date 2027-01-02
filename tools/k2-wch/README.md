@@ -4,8 +4,13 @@ This is an isolated, experimental investigation. It does not change any
 existing Scribbler printer fixture or replace its synthetic RS-485 actors.
 The experimental RV32 machine now executes the identified stock belt
 application and obtains its CRC-validated read-only replies on two virtual
-address straps. The motor application reaches its first RCC access, but
-does not yet boot to its UART protocol.
+address straps. The unchanged stock motor application also reaches its
+foreground loop and returns CRC-valid addressed UART replies to repeated
+address discovery, MCU temperature and protection reads. Those replies
+come from guest instructions using the emulated USART3/DMA peripherals,
+not from a replacement protocol implementation. The motor reports a
+warning under the explicit stationary virtual inputs. This is not a
+physical motor, plant, timing, or Hardware Bus qualification.
 
 ## Identify the local applications
 
@@ -96,15 +101,74 @@ sensor is an uncalibrated virtual input. The zero gauge value is not a
 measurement of belt tension. Neither timing nor physical calibration
 has been qualified.
 
-The new machine intentionally supports only a bounded functional subset:
-ideal 24 MHz input clock, documented V003 RCC/AFIO/GPIO/flash-latency
-registers, ordinary TIM2 update mode (including the RCC clock gate at a stable
-input clock), SysTick, USART1 byte transfers and a
-first-level V2 HPE interrupt. Any actual nested preemption, unsupported
-trap, GPIO input without the declared plant, DMA, or other peripheral
-access fails explicitly. USART timing, flash mutation, PWM, capture and
-motor mechanics are not modeled. The V30x machine has the separate
-starter CPU and application memory map but no V30x device peripherals.
+## Run the standalone motor proof
+
+Use the same isolated RV32 build and an authorized local motor image.
+
+```sh
+python3 tools/k2-wch/probe_motor.py \
+    --qemu /path/to/isolated/wch-work/build-rv32/qemu-system-riscv32 \
+    --output /path/to/new-local-evidence-directory \
+    /path/to/F008/motor/mot0_023_C30-mot2_002_081.bin
+```
+
+The probe separately identifies the exact application, lets its original
+SysTick delays complete, sends the existing host discovery wake followed
+by two address reads (function `0x0e`, payload `0x02`), MCU temperature
+(`0x08`, index `0x11`) and protection (`0x0c`, payload `0x0b`). It checks
+address, function, lengths, CRC and consistency of the protection masks.
+The output directory contains raw UART bytes, QEMU diagnostics and JSON
+with the actual request/reply frames. It is a local proof; do not upload
+private firmware or private captures. Neither the probe nor the emulator
+manufactures a protocol reply.
+
+An observed run returned address `0x81`, temperature approximately 74.71
+°C, error mask `0`, and warning mask `2` (supply voltage too low). Those
+numbers are firmware-computed with virtual inputs, not measurements or a
+healthy physical motor. There is no established motor firmware-version
+read in the deployed host interface, so the probe does not invent one.
+
+The V003 machine retains its bounded, independent belt peripheral model.
+The V30x application-entry model adds the peripherals used by the stock
+motor: first-level QingKe V4F HPE, GINTENR interrupt enable alias, RCC,
+SysTick, GPIO/AFIO/EXTI, flash controller, active TIM1 center-aligned
+counter and trigger events, TIM2–4 bounded counters, both watchdogs,
+dual injected ADC, SPI1 with a declared stationary encoder, and USART3
+DMA transfers with an idle-line flag. The stock firmware polls that flag
+before parsing DMA bytes. The model schedules it from the configured
+UART clock, baud divider and character format; reading status then data
+clears it. It does not represent electrical RS-485 contention or qualify
+wire timing.
+
+The virtual motor profile is explicit in `probe_motor.py`. Its assumptions:
+
+- `pll-variant=other` and 256 KiB virtual flash are a candidate clock/memory
+  layout, not chip identification. Flash outside the app uses the declared
+  WCH erased pattern, and only isolated virtual configuration flash may
+  be erased/programmed. The input image is never rewritten.
+- Ideal internal ADC calibration assumes zero error. Raw ADC inputs
+  1/2/3=2048, 16=1100, 17=1500, calibration word `0x0019044c`, and the
+  virtual UID are specified lab values, not measurements from a printer.
+- SPI1 uses a stationary 15-bit MT6826S-compatible angle of 1234 and status
+  0. The sensor profile uses the app's own initialization table at image
+  offset `0x1c69c` (registers 08/0d/0e/11/12/da/ea, expected bytes
+  0c/01/08/05/a0/01/01). Other raw register bytes are explicitly supplied
+  virtual assumptions; unknown writes fail, including attempted changes
+  to vendor-only bits in documented registers. The exact fitted encoder
+  SKU, EEPROM contents, calibration and physical mechanical plant are
+  unconfirmed. See the [MT6826S datasheet](https://www.magntek.com.cn/upload/pdf/202407/MT6826S_Datasheet_Rev.1.1.pdf).
+- GPIO inputs B/C are declared zero, output readback follows actual guest
+  latch state, and the external STEP counter receives no pulses. No motor
+  rotation, current, torque or load feedback is modeled.
+- `-icount shift=6` provides a deterministic functional virtual clock,
+  not physical performance. Unsupported modes, register accesses,
+  unknown sensor writes and nested PFIC preemption fail explicitly.
+
+Without these opt-in conditions, the motor still stops at an unsupported
+calibration or peripheral boundary. The model must not replace any frozen
+printer fixture or validate real motor behavior. A separate plant model,
+measured hardware identity and contention/clock calibration are required
+for that work.
 
 The stock code selects 0x21 or 0x22 from its PC3 read at initialization;
 the probe explicitly supplies the low/high input. This demonstrates the
@@ -183,6 +247,7 @@ observed device state from assumed reset defaults.
 
 The first acceptance gate has passed for the identified belt application:
 successful execution through initialization and CRC-verified UART replies.
-It remains open for the motor application. This is not complete physical
+The same standalone protocol gate has now passed for the identified motor
+application under explicit virtual inputs. This is not complete physical
 firmware qualification. No private stock binary
 or captured private data belongs in the repository or in hosted CI.
