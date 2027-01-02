@@ -18,7 +18,7 @@ index 04aa6b7..4400076 100644
 @@ -22,4 +22,6 @@ riscv_ss.add(when: 'CONFIG_MIPS_BOSTON_AIA', if_true: files('boston-aia.c'))
  riscv_ss.add(when: 'CONFIG_K230', if_true: files('k230.c'))
  riscv_ss.add(when: 'CONFIG_CREALITY_T113_C906', if_true: files('t113_c906.c'))
- 
+
 +riscv_ss.add(when: 'CONFIG_WCH_QINGKE_APP', if_true: files('wch_qingke_app.c'))
 +
  hw_arch += {'riscv': riscv_ss}
@@ -96,7 +96,7 @@ index b04beee..9e968c4 100644
 +        .cfg.ext_zifencei = true
 +    ),
  #endif
- 
+
  #if (defined(TARGET_RISCV64) && !defined(CONFIG_USER_ONLY))
 diff --git a/target/riscv/cpu.h b/target/riscv/cpu.h
 index a583f80..bdf1d7d 100644
@@ -104,7 +104,7 @@ index a583f80..bdf1d7d 100644
 +++ b/target/riscv/cpu.h
 @@ -356,6 +356,13 @@ struct CPUArchState {
      uint64_t scause;
- 
+
      uint64_t mtvec;
 +    /* QingKe-specific startup CSRs, used by WCH CPU types only. */
 +    uint32_t wch_intsyscr;
@@ -132,7 +132,7 @@ index 8f1c84f..1c88ae1 100644
 @@ -408,6 +408,133 @@ static int riscv_cpu_local_irq_pending(CPURISCVState *env)
      return RISCV_EXCP_NONE;
  }
- 
+
 +/*
 + * QingKe V2 manual sections 2.2-2.4, 3.1-3.4: PFIC pointer vectors,
 + * priority ranking, and 48-byte HPE frame. Start with one active IRQ.
@@ -293,7 +293,7 @@ index b24a344..9f9c720 100644
 @@ -3081,11 +3081,66 @@ static RISCVException read_mtvec(CPURISCVState *env, int csrno,
      return RISCV_EXCP_NONE;
  }
- 
+
 +static bool is_qingke(CPURISCVState *env)
 +{
 +    Object *obj = OBJECT(env_archcpu(env));
@@ -366,15 +366,15 @@ index b24a344..9f9c720 100644
 +    [0xbc0]           = { "wch-corecfgr", wch_csr, read_wch_csr, write_wch_csr },
      [CSR_MCOUNTEREN]  = { "mcounteren", umode, read_mcounteren,
                            write_mcounteren                                 },
- 
+
 diff --git a/target/riscv/tcg/op_helper.c b/target/riscv/tcg/op_helper.c
 index 3e94005..5653158 100644
 --- a/target/riscv/tcg/op_helper.c
 +++ b/target/riscv/tcg/op_helper.c
 @@ -432,6 +432,12 @@ target_ulong helper_mret(CPURISCVState *env)
- 
+
      check_ret_from_m_mode(env, retpc, prev_priv, ra);
- 
+
 +    if (object_dynamic_cast(OBJECT(env_archcpu(env)),
 +                            TYPE_RISCV_CPU_QINGKE_V2) &&
 +        env->wch_pfic_active) {
@@ -397,9 +397,9 @@ index 9684dbe..8168a4b 100644
      RISCVExtStatus mstatus_vs;
      uint32_t mem_idx;
 @@ -1244,6 +1245,57 @@ const RISCVDecoder decoder_table[] = {
- 
+
  const size_t decoder_table_size = ARRAY_SIZE(decoder_table);
- 
+
 +/*
 + * WCH XW compressed unsigned loads and stores. The encodings overlap
 + * standard D and Zcb, so only choose them for the QingKe CPU models.
