@@ -39,7 +39,7 @@ def request(addr, command, payload):
 
 def receive(sock, deadline, pending, raw):
     """Extract CRC-valid guest frames without accepting startup noise."""
-    while time.monotonic() < deadline:
+    while True:
         while pending and pending[0] != 0xf7:
             del pending[0]
         if len(pending) >= 3:
@@ -54,6 +54,10 @@ def receive(sock, deadline, pending, raw):
                     raise ValueError(f"guest frame CRC mismatch: {frame.hex()}")
                 yield frame
                 continue
+        if time.monotonic() >= deadline:
+            if pending:
+                raise ValueError(f"incomplete guest frame at window boundary: {pending.hex()}")
+            return
         sock.settimeout(min(.2, max(.001, deadline - time.monotonic())))
         try:
             data = sock.recv(4096)

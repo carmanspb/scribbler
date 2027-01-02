@@ -74,7 +74,7 @@ struct WCHAppState {
     uint16_t v30_tim1[0x54 / 4];
     QEMUTimer *v30_tim1_timer;
     uint16_t tim1_arr, tim1_psc, tim1_compare[4], tim1_count, tim1_next;
-    bool tim1_down;
+    bool tim1_down, tim1_started;
     int64_t tim1_anchor, tim1_deadline;
     MemoryRegion v30_spi1_mmio, v30_afio_mmio, v30_exti_mmio, v30_gp_mmio[3], iwdg_mmio, wwdg_mmio;
     QEMUTimer *iwdg_timer, *wwdg_timer;
@@ -1261,7 +1261,7 @@ static void v30_tim1_reset(WCHAppState *s)
     s->v30_tim1[0x2c / 4] = s->tim1_arr = 0xffff;
     s->tim1_psc = s->tim1_count = s->tim1_next = 0;
     memset(s->tim1_compare, 0, sizeof(s->tim1_compare));
-    s->tim1_down = false;
+    s->tim1_down = s->tim1_started = false;
     s->tim1_anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->tim1_deadline = 0;
     if (s->v30_tim1_timer) {
@@ -2244,9 +2244,10 @@ static void v30_tim1_write(void *opaque, hwaddr offset, uint64_t value,
             s->tim1_count = v30_tim1_now(s);
         }
         r[0] = value & 0x3ef;
-        if (!running && (value & 1)) {
-            s->tim1_count = r[9];
-            s->tim1_down = false;
+        if (!running && (value & 1) && !s->tim1_started) {
+            /* First activation loads initial configuration. Later CEN
+             * toggles preserve the live count, direction and preloads. */
+            s->tim1_started = true;
             v30_tim1_preload(s);
         }
         s->tim1_anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);

@@ -259,6 +259,34 @@ def uart_idle_program():
     return struct.pack("<" + "I" * len(code), *code)
 
 
+def tim1_pause_program():
+    # Stop a center-aligned counter on its downward leg, then resume.
+    # A deliberately long prescaler makes the direction and CNT checks
+    # independent of instruction timing within the register-read sequence.
+    code = [
+        lui(7, 0x40021000), lui(6, 0x0029c000), addi(6, 6, 0x400),
+        store(6, 7, 4), lui(6, 0x01010000), addi(6, 6, 0x83),
+        store(6, 7, 0), lui(6, 0x0029c000), addi(6, 6, 0x402),
+        store(6, 7, 4), lui(6, 0x1000), addi(6, 6, -0x800), store(6, 7, 0x18),
+        lui(5, 0x40013000), addi(5, 5, -0x400),
+        addi(6, 0, 1000), store(6, 5, 0x2c), store(6, 5, 0x28),
+        addi(6, 0, 0xa0), store(6, 5, 0),
+        addi(6, 0, 1), store(6, 5, 0x14),
+        addi(6, 0, 0xa1), store(6, 5, 0),
+        addi(6, 0, 0x10), load(9, 5, 0, 2), andi(9, 9, 0x10),
+        bne(9, 6, -8), addi(6, 0, 0xa0), store(6, 5, 0),
+        load(10, 5, 0x24, 2), addi(6, 0, 0xa1), store(6, 5, 0),
+        load(9, 5, 0, 2), andi(9, 9, 0x10), addi(6, 0, 0x10), 0,
+        load(9, 5, 0x24, 2), 0,
+        lui(8, 0x40000000), load(9, 8, 0x100, 2),
+    ]
+    fail = len(code)
+    code.extend((lui(8, 0x40000000), load(9, 8, 0x104, 2)))
+    code[36] = bne(9, 6, (fail - 36) * 4)
+    code[38] = bne(9, 10, (fail - 38) * 4)
+    return struct.pack("<" + "I" * len(code), *code)
+
+
 def gp_timer_guard_program(clock_gate=False):
     # Functional negative control: unsupported dynamic clock gating or
     # a counter outside its active ARR must stop instead of scheduling
@@ -455,6 +483,16 @@ def run(qemu):
             raise RuntimeError(f"V30x UART idle: {proc.returncode}: "
                                f"{proc.stdout!r}: {proc.stderr}")
         print("wch-v30x-app: RX DMA and USART IDLE set/clear passed")
+
+        path.write_bytes(tim1_pause_program())
+        proc = subprocess.run(
+            [str(qemu), "-M", "wch-v30x-app,pll-variant=other,adc-inputs=1:2048",
+             "-kernel", str(path), "-nographic", "-monitor", "none",
+             "-serial", "none", "-no-reboot", "-icount", "shift=6"],
+            capture_output=True, text=True, timeout=3)
+        if proc.returncode != 1 or "read offset 0x100 size 4" not in proc.stderr:
+            raise RuntimeError(f"V30x TIM1 pause/resume: {proc.returncode}: {proc.stderr}")
+        print("wch-v30x-app: center-aligned TIM1 pause/resume preserves down-count")
 
         for clock_gate, message in (
                 (False, "TIM2 counter exceeds active ARR"),
