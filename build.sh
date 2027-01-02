@@ -16,17 +16,15 @@
 # for run.sh's window (and SDL2 if wanted).  SCRIBBLER_CONFIGURE replaces "--enable-gtk" among
 # the options for QEMU's configure: the manager needs no window of QEMU's ("--disable-gtk").
 set -euo pipefail
-# This script applies patches and checks out files in its own QEMU tree.
-# Never accept a caller's repository/index selection or injected Git
-# configuration (for example, an invocation from a Git hook).
-for var in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR \
-    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
-    GIT_CEILING_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CONFIG; do
-    unset "$var"
-done
+# This script mutates only its own scratch QEMU checkout. Strip the
+# caller's complete Git environment (including hook-local repository
+# selectors, object stores, replacement refs and configuration injection).
+# QEMU's pinned public source needs no user credentials or Git config.
 while IFS= read -r var; do
     unset "$var"
-done < <(compgen -v GIT_CONFIG_ || true)
+done < <(compgen -v GIT_ || true)
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${SCRIBBLER_WORK:-$HOME/scribbler-work/vm}
 QEMU_TAG=v11.1.3

@@ -61,6 +61,18 @@ python3 tools/k2-wch/probe_belt.py \
     /path/to/F008/belt/bet0_023_C03-bet0_000_001.bin
 ```
 
+The build strips inherited Git repository state and global/system config
+before touching its scratch QEMU checkout. The focused regression exercises
+that exact patch/link entry against an existing local QEMU source checkout
+and a sacrificial Git environment; it replaces Ninja with a receipt-only
+command, so it does not test compilation:
+
+```sh
+python3 tools/k2-wch/test_build_git_isolation.py \
+    --qemu-source /path/to/local/qemu-v11.1.3 \
+    --scratch-parent /path/to/isolated/scratch
+```
+
 The synthetic test exercises all eight WCH-specific compressed byte and
 halfword forms, the startup CSRs, a first-level V2 PFIC interrupt with
 hardware register-stack restore, and a byte actually emitted by guest
