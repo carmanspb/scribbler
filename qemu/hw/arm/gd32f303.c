@@ -34,6 +34,7 @@
 #include "hw/core/cpu.h"
 #include "system/cpu-timers.h"
 #include "gd32f303.h"
+#include "unit_bus.h"
 #include "hw/intc/armv7m_nvic.h"
 #include "gd32h737.h"
 #include "n32g4xx.h"
@@ -292,6 +293,8 @@ static uint16_t port_levels(GD32Port *p)
     return (v & ~drive) | level;
 }
 
+static void rfid_i2c_pins(GD32State *s, uint16_t drive, uint16_t level);
+
 static void port_changed(GD32State *s, int n)
 {
     GD32Port *p = &s->port[n];
@@ -302,6 +305,12 @@ static void port_changed(GD32State *s, int n)
     diff = (drive ^ p->out_drive) | ((level ^ p->out_level) & drive);
     p->out_drive = drive;
     p->out_level = level;
+    if (n == 0 && (diff & 3) && s->rfid_timer) {
+        rfid_i2c_pins(s, drive, level);
+        /* This opt-in standalone board owns PA0/PA1: their individual
+         * edges do not need the generic printer pin trace. */
+        diff &= ~3u;
+    }
     for (i = 0; diff && s->pin_out; i++, diff >>= 1) {
         if (diff & 1) {
             s->pin_out(s->board, n * 16 + i, drive >> i & 1 ? level >> i & 1 : -1);
@@ -1281,7 +1290,11 @@ static void usart_receive(void *opaque, const uint8_t *buf, int size)
 {
     GD32State *s = opaque;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    int64_t at = s->hq_off ? now : MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
+    /* The opt-in G21 standalone controller does not share the host's
+     * virtual clock epoch. Queue at its local time, but retain serial
+     * transfer delay below. Physical/shared-world timing is not qualified. */
+    int64_t at = (s->hq_off || s->rfid_timer) ? now :
+                 MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
     int i;
 
     /*
@@ -2861,12 +2874,244 @@ static void periph_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     qemu_log_mask(LOG_UNIMP, "gd32: write %08x = %08x\n", (unsigned)(PERIPH_BASE + addr), (unsigned)val);
 }
 
+/* Standalone G21 RFID experiment: TIMER5 is a distinct basic timer, not
+ * the existing K1 bed TIMER2. Keep it opt-in and separate from that fixture.
+ */
+#define RFID_TIMER5_RCU_BIT (1u << 4)
+
+struct E230RfidTimer {
+    GD32State *chip;
+    QEMUTimer *timer;
+    qemu_irq irq;
+    uint16_t ctl, inten, intf, cnt, psc, arr;
+    uint16_t active_psc, active_arr;
+    uint32_t phase;
+    int64_t anchor, deadline;
+    UnitI2c i2c;
+    UnitReader reader;
+    unsigned trace_count;
+    bool trace_i2c;
+};
+
+/* G21 app bitbangs PA0 SCL and PA1 SDA; address bytes 0x50/0x51.
+ * Reuse the existing register-level reader with no card in its field. */
+static void rfid_i2c_pins(GD32State *s, uint16_t drive, uint16_t level)
+{
+    struct E230RfidTimer *t = s->rfid_timer;
+    unsigned before = t->i2c.bytes;
+    UnitI2cDev *cur = t->i2c.cur;
+    int out = unit_i2c_pins(&t->i2c, !(drive & 1) || (level & 1),
+                           !(drive & 2) || (level & 2));
+
+    gd32_set_pin(s, 1, out ? -1 : 0);
+    if (t->trace_i2c && t->trace_count < 64 &&
+        (before != t->i2c.bytes || cur != t->i2c.cur)) {
+        info_report("G21 I2C: starts=%u bytes=%u addressed=%d read=%d reg=%02x value=%02x frames=%u answered=%u",
+                    t->i2c.starts, t->i2c.bytes, t->i2c.cur != NULL,
+                    t->i2c.reading, t->reader.at, t->i2c.shift,
+                    t->reader.frames, t->reader.answered);
+        t->trace_count++;
+    }
+}
+
+static void rfid_i2c_reset(struct E230RfidTimer *t)
+{
+    memset(&t->i2c, 0, sizeof(t->i2c));
+    unit_reader_init(&t->reader, 0x28);
+    unit_i2c_add(&t->i2c, &t->reader.dev);
+    t->trace_count = 0;
+    gd32_set_idle(t->chip, 0, 1);
+    gd32_set_idle(t->chip, 1, 1);
+    gd32_set_pin(t->chip, 1, -1);
+}
+
+static bool rfid_selected(GD32State *s)
+{
+    return s->rfid_timer != NULL;
+}
+
+static bool rfid_enabled(struct E230RfidTimer *t)
+{
+    return (t->chip->rcu[0x1c / 4] & RFID_TIMER5_RCU_BIT) &&
+           !(t->chip->rcu[0x10 / 4] & RFID_TIMER5_RCU_BIT);
+}
+
+static bool rfid_running(struct E230RfidTimer *t)
+{
+    return (t->ctl & 1) && rfid_enabled(t);
+}
+
+static uint64_t rfid_cycles(struct E230RfidTimer *t)
+{
+    return t->phase + (rfid_running(t) ?
+           muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - t->anchor,
+                    tim_clk(t->chip), NANOSECONDS_PER_SECOND) : 0);
+}
+
+static uint16_t rfid_count(struct E230RfidTimer *t)
+{
+    return MIN((uint64_t)t->active_arr,
+               t->cnt + rfid_cycles(t) / (t->active_psc + 1));
+}
+
+static void rfid_sync(struct E230RfidTimer *t)
+{
+    uint64_t cycles = rfid_cycles(t);
+    t->cnt = rfid_count(t);
+    t->phase = cycles % (t->active_psc + 1);
+    t->anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+}
+
+static void rfid_irq(struct E230RfidTimer *t)
+{
+    qemu_set_irq(t->irq, rfid_enabled(t) && (t->inten & t->intf & 1));
+}
+
+static void rfid_arm(struct E230RfidTimer *t)
+{
+    uint64_t cycles;
+
+    timer_del(t->timer);
+    if (!rfid_running(t)) {
+        return;
+    }
+    if (t->cnt > t->active_arr) {
+        error_report("rfid: TIMER5 count exceeds ARR");
+        exit(EXIT_FAILURE);
+    }
+    cycles = ((uint64_t)t->active_arr + 1 - t->cnt) *
+             (t->active_psc + 1) - t->phase;
+    t->deadline = t->anchor + muldiv64_round_up(cycles,
+                          NANOSECONDS_PER_SECOND, tim_clk(t->chip));
+    timer_mod_ns(t->timer, t->deadline);
+}
+
+static void rfid_timer_expired(void *opaque)
+{
+    struct E230RfidTimer *t = opaque;
+
+    if (!rfid_running(t)) {
+        return;
+    }
+    t->cnt = t->phase = 0;
+    t->anchor = t->deadline;
+    t->active_psc = t->psc;
+    t->active_arr = t->arr;
+    t->intf |= 1;
+    rfid_irq(t);
+    rfid_arm(t);
+}
+
+static void rfid_timer_reset(struct E230RfidTimer *t)
+{
+    timer_del(t->timer);
+    t->ctl = t->inten = t->intf = 0;
+    t->cnt = t->phase = t->psc = t->active_psc = 0;
+    t->arr = t->active_arr = 0xffff;
+    t->anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    rfid_irq(t);
+}
+
+static uint32_t rfid_timer_read(struct E230RfidTimer *t, unsigned reg)
+{
+    if (!rfid_enabled(t)) {
+        return 0;
+    }
+    switch (reg) {
+    case 0x00: return t->ctl;
+    case 0x0c: return t->inten;
+    case 0x10: return t->intf;
+    case 0x14: return 0;
+    case 0x24: return rfid_count(t);
+    case 0x28: return t->psc;
+    case 0x2c: return t->arr;
+    default:
+        error_report("rfid: unsupported TIMER5 read 0x%x", reg);
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void rfid_timer_write(struct E230RfidTimer *t, unsigned reg,
+                             uint32_t value)
+{
+    if (!rfid_enabled(t)) {
+        return;
+    }
+    if ((reg == 0x24 || reg == 0x28 || reg == 0x2c) && value > UINT16_MAX) {
+        error_report("rfid: 16-bit TIMER5 register overflow 0x%x", reg);
+        exit(EXIT_FAILURE);
+    }
+    switch (reg) {
+    case 0x00:
+        if (value & ~1u) {
+            error_report("rfid: unsupported TIMER5 CTL0");
+            exit(EXIT_FAILURE);
+        }
+        if (value != t->ctl) {
+            rfid_sync(t);
+            t->ctl = value;
+            rfid_arm(t);
+        }
+        return;
+    case 0x0c:
+        if (value & ~1u) {
+            error_report("rfid: unsupported TIMER5 DMAINTEN");
+            exit(EXIT_FAILURE);
+        }
+        t->inten = value;
+        rfid_irq(t);
+        return;
+    case 0x10:
+        t->intf &= value;
+        rfid_irq(t);
+        return;
+    case 0x14:
+        if (value & ~1u) {
+            error_report("rfid: unsupported TIMER5 event");
+            exit(EXIT_FAILURE);
+        }
+        if (value) {
+            t->cnt = t->phase = 0;
+            t->active_psc = t->psc;
+            t->active_arr = t->arr;
+            t->anchor = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            t->intf |= 1;
+            rfid_irq(t);
+            rfid_arm(t);
+        }
+        return;
+    case 0x24:
+        if (rfid_running(t)) {
+            error_report("rfid: running TIMER5 counter write unsupported");
+            exit(EXIT_FAILURE);
+        }
+        t->cnt = value;
+        return;
+    case 0x28:
+        t->psc = value;
+        return;
+    case 0x2c:
+        if (rfid_running(t)) {
+            error_report("rfid: running TIMER5 reload write unsupported");
+            exit(EXIT_FAILURE);
+        }
+        t->arr = t->active_arr = value;
+        return;
+    default:
+        error_report("rfid: unsupported TIMER5 write 0x%x", reg);
+        exit(EXIT_FAILURE);
+    }
+}
+
 static uint64_t e230_read(void *opaque, hwaddr addr, unsigned size)
 {
     GD32State *s = opaque;
     unsigned page = addr & ~0x3ff, reg = addr & 0x3fc;
     uint32_t v;
 
+    if (page == 0x01000 && rfid_selected(s)) {
+        return rfid_timer_read(s->rfid_timer, reg);
+    }
     switch (page) {
     case 0x00400: return t2_read(s, reg);
     case 0x03000: return reg < 0x0c ? s->fwdgt[reg / 4] : 0;
@@ -2886,6 +3131,10 @@ static uint64_t e230_read(void *opaque, hwaddr addr, unsigned size)
         return v;
     case 0x22000: return reg < 0x10 ? s->fmc[reg / 4] : 0;
     }
+    if (rfid_selected(s)) {
+        error_report("rfid: unsupported G21 peripheral read 0x%08x", (unsigned)(PERIPH_BASE + addr));
+        exit(EXIT_FAILURE);
+    }
     qemu_log_mask(LOG_UNIMP, "gd32e230: read  %08x\n", (unsigned)(PERIPH_BASE + addr));
     return 0;
 }
@@ -2895,6 +3144,9 @@ static void e230_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     GD32State *s = opaque;
     unsigned page = addr & ~0x3ff, reg = addr & 0x3fc;
 
+    if (page == 0x01000 && rfid_selected(s)) {
+        rfid_timer_write(s->rfid_timer, reg, val); return;
+    }
     switch (page) {
     case 0x00400: t2_write(s, reg, val); return;
     case 0x03000:
@@ -2905,7 +3157,19 @@ static void e230_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     case 0x04400: case 0x13800: gd32_usart_e230_write(s, reg, val); return;
     case 0x21000:
         if (reg < 0x40) {
+            struct E230RfidTimer *t = s->rfid_timer;
+            bool timer_clock_change = t && (reg == 0x04 || reg == 0x10 || reg == 0x1c);
+            if (timer_clock_change) {
+                rfid_sync(t);
+            }
             s->rcu[reg / 4] = val;
+            if (timer_clock_change) {
+                if (s->rcu[0x10 / 4] & RFID_TIMER5_RCU_BIT) {
+                    rfid_timer_reset(t);
+                }
+                rfid_irq(t);
+                rfid_arm(t);
+            }
         }
         return;
     case 0x22000:
@@ -2913,6 +3177,10 @@ static void e230_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
             s->fmc[reg / 4] = val;
         }
         return;
+    }
+    if (rfid_selected(s)) {
+        error_report("rfid: unsupported G21 peripheral write 0x%08x", (unsigned)(PERIPH_BASE + addr));
+        exit(EXIT_FAILURE);
     }
     qemu_log_mask(LOG_UNIMP, "gd32e230: write %08x = %08x\n", (unsigned)(PERIPH_BASE + addr), (unsigned)val);
 }
@@ -3634,6 +3902,10 @@ void gd32_reset(GD32State *s)
     gd32_reset_note(s, why, s->reset_why ? s->reset_by : GD32_BY_HOST);
     s->reset_why = s->reset_by = 0;
     s->ctl_resets++;
+    if (rfid_selected(s)) {
+        rfid_timer_reset(s->rfid_timer);
+        rfid_i2c_reset(s->rfid_timer);
+    }
     s->st_ctrl = s->st_load = 0;
     s->st_armed = false;
     timer_del(s->st_timer);
@@ -4003,6 +4275,17 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     }
     if (s->at32) {
         at32_connect(s, owner, name, armv7m);
+    }
+    if (e230 && g_strcmp0(scribbler_getenv("RFID_G21"), "1") == 0) {
+        struct E230RfidTimer *t = g_new0(struct E230RfidTimer, 1);
+        s->rfid_timer = t;
+        t->chip = s;
+        t->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, rfid_timer_expired, t);
+        t->irq = qdev_get_gpio_in(armv7m, 17);
+        rfid_timer_reset(t);
+        t->trace_i2c = g_strcmp0(scribbler_getenv("RFID_I2C_TRACE"), "1") == 0;
+        rfid_i2c_reset(t);
+        s->st_skip = false;
     }
     if (e230) {
         s->t2_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, t2_expired, s);

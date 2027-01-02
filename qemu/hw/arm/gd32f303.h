@@ -147,6 +147,7 @@ struct GD32State {
     uint64_t t2_up_at, t2_cc_at;    /* in ticks: when the count reaches the reload value, CH0CV */
     QEMUTimer *t2_timer;
     qemu_irq t2_irq;
+    struct E230RfidTimer *rfid_timer; /* opt-in G21 side-reader TIMER5 */
 
     struct GD32H7 *h7;              /* H737: the rest of the chip (gd32h737.c) */
 
