@@ -1,0 +1,56 @@
+name: K2 G21 peripheral contract
+on:
+  pull_request:
+    paths:
+      - 'qemu/hw/arm/gd32f303*'
+      - 'qemu/hw/arm/unit_bus*'
+      - 'qemu/hw/arm/printer_boards.c'
+      - 'tools/k2-rfid/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-rfid-contract.yml'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'qemu/hw/arm/gd32f303*'
+      - 'qemu/hw/arm/unit_bus*'
+      - 'qemu/hw/arm/printer_boards.c'
+      - 'tools/k2-rfid/**'
+      - 'tools/link-qemu-tree.sh'
+      - 'patches/**'
+      - 'build.sh'
+      - '.github/workflows/k2-rfid-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: k2-rfid-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  g21:
+    name: G21 TIMER5 and empty-reader register contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build dependencies
+        run: |
+          echo "SCRIBBLER_WORK=$RUNNER_TEMP/scribbler" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential git ninja-build meson python3 python3-venv \
+            python3-pip pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev \
+            libfdt-dev libcap-ng-dev libattr1-dev zlib1g-dev libzstd-dev libjpeg-dev libpng-dev \
+            libepoxy-dev libdrm-dev
+      - name: Build the existing ARM emulator
+        run: |
+          mkdir -p "$SCRIBBLER_WORK"
+          git clone --depth 1 -b v11.1.3 https://github.com/qemu/qemu.git "$SCRIBBLER_WORK/qemu"
+          bash build.sh k2-arm
+      - name: TIMER5 and reader GPIO contracts (no stock firmware required)
+        run: |
+          qemu="$SCRIBBLER_WORK/build-arm/qemu-system-arm"
+          python3 tools/k2-rfid/test_timer5.py --qemu "$qemu" --output "$RUNNER_TEMP/timer5"
+          python3 tools/k2-rfid/test_reader.py --qemu "$qemu" --output "$RUNNER_TEMP/reader"
