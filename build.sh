@@ -16,6 +16,15 @@
 # for run.sh's window (and SDL2 if wanted).  SCRIBBLER_CONFIGURE replaces "--enable-gtk" among
 # the options for QEMU's configure: the manager needs no window of QEMU's ("--disable-gtk").
 set -euo pipefail
+# This script mutates only its own scratch QEMU checkout. Strip the
+# caller's complete Git environment (including hook-local repository
+# selectors, object stores, replacement refs and configuration injection).
+# QEMU's pinned public source needs no user credentials or Git config.
+while IFS= read -r var; do
+    unset "$var"
+done < <(compgen -v GIT_ || true)
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${SCRIBBLER_WORK:-$HOME/scribbler-work/vm}
 QEMU_TAG=v11.1.3
@@ -71,6 +80,18 @@ bring_to_patch() {
 }
 bring_to_patch
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
+
+# Experimental stock WCH application entry is deliberately separate from
+# the shipped printers. Set SCRIBBLER_WORK to an isolated build directory.
+if [ "${1:-}" = wch-app ]; then
+    mkdir -p "$WORK/build-rv32"; cd "$WORK/build-rv32"
+    if [ ! -f build.ninja ]; then
+        "$WORK/qemu/configure" --target-list=riscv32-softmmu --disable-docs \
+            --disable-werror --disable-guest-agent --disable-tools \
+            --disable-gtk --disable-debug-info
+    fi
+    exec ninja -j "${JOBS:-4}" qemu-system-riscv32
+fi
 
 # CI needs a headless ARM emulator built from the fork, including its SDIO fixtures.
 if [ "${1:-}" = k2-arm ]; then
