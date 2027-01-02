@@ -34,6 +34,7 @@
 #include "hw/core/cpu.h"
 #include "system/cpu-timers.h"
 #include "gd32f303.h"
+#include "unit_bus.h"
 #include "hw/intc/armv7m_nvic.h"
 #include "gd32h737.h"
 #include "n32g4xx.h"
@@ -292,6 +293,8 @@ static uint16_t port_levels(GD32Port *p)
     return (v & ~drive) | level;
 }
 
+static void rfid_i2c_pins(GD32State *s, uint16_t drive, uint16_t level);
+
 static void port_changed(GD32State *s, int n)
 {
     GD32Port *p = &s->port[n];
@@ -302,6 +305,12 @@ static void port_changed(GD32State *s, int n)
     diff = (drive ^ p->out_drive) | ((level ^ p->out_level) & drive);
     p->out_drive = drive;
     p->out_level = level;
+    if (n == 0 && (diff & 3) && s->rfid_timer) {
+        rfid_i2c_pins(s, drive, level);
+        /* This opt-in standalone board owns PA0/PA1: their individual
+         * edges do not need the generic printer pin trace. */
+        diff &= ~3u;
+    }
     for (i = 0; diff && s->pin_out; i++, diff >>= 1) {
         if (diff & 1) {
             s->pin_out(s->board, n * 16 + i, drive >> i & 1 ? level >> i & 1 : -1);
@@ -1281,7 +1290,11 @@ static void usart_receive(void *opaque, const uint8_t *buf, int size)
 {
     GD32State *s = opaque;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    int64_t at = s->hq_off ? now : MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
+    /* The opt-in G21 standalone controller does not share the host's
+     * virtual clock epoch. Queue at its local time, but retain serial
+     * transfer delay below. Physical/shared-world timing is not qualified. */
+    int64_t at = (s->hq_off || s->rfid_timer) ? now :
+                 MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
     int i;
 
     /*
@@ -2874,7 +2887,43 @@ struct E230RfidTimer {
     uint16_t active_psc, active_arr;
     uint32_t phase;
     int64_t anchor, deadline;
+    UnitI2c i2c;
+    UnitReader reader;
+    unsigned trace_count;
+    bool trace_i2c;
 };
+
+/* G21 app bitbangs PA0 SCL and PA1 SDA; address bytes 0x50/0x51.
+ * Reuse the existing register-level reader with no card in its field. */
+static void rfid_i2c_pins(GD32State *s, uint16_t drive, uint16_t level)
+{
+    struct E230RfidTimer *t = s->rfid_timer;
+    unsigned before = t->i2c.bytes;
+    UnitI2cDev *cur = t->i2c.cur;
+    int out = unit_i2c_pins(&t->i2c, !(drive & 1) || (level & 1),
+                           !(drive & 2) || (level & 2));
+
+    gd32_set_pin(s, 1, out ? -1 : 0);
+    if (t->trace_i2c && t->trace_count < 64 &&
+        (before != t->i2c.bytes || cur != t->i2c.cur)) {
+        info_report("G21 I2C: starts=%u bytes=%u addressed=%d read=%d reg=%02x value=%02x frames=%u answered=%u",
+                    t->i2c.starts, t->i2c.bytes, t->i2c.cur != NULL,
+                    t->i2c.reading, t->reader.at, t->i2c.shift,
+                    t->reader.frames, t->reader.answered);
+        t->trace_count++;
+    }
+}
+
+static void rfid_i2c_reset(struct E230RfidTimer *t)
+{
+    memset(&t->i2c, 0, sizeof(t->i2c));
+    unit_reader_init(&t->reader, 0x28);
+    unit_i2c_add(&t->i2c, &t->reader.dev);
+    t->trace_count = 0;
+    gd32_set_idle(t->chip, 0, 1);
+    gd32_set_idle(t->chip, 1, 1);
+    gd32_set_pin(t->chip, 1, -1);
+}
 
 static bool rfid_selected(GD32State *s)
 {
@@ -3853,7 +3902,10 @@ void gd32_reset(GD32State *s)
     gd32_reset_note(s, why, s->reset_why ? s->reset_by : GD32_BY_HOST);
     s->reset_why = s->reset_by = 0;
     s->ctl_resets++;
-    if (rfid_selected(s)) { rfid_timer_reset(s->rfid_timer); }
+    if (rfid_selected(s)) {
+        rfid_timer_reset(s->rfid_timer);
+        rfid_i2c_reset(s->rfid_timer);
+    }
     s->st_ctrl = s->st_load = 0;
     s->st_armed = false;
     timer_del(s->st_timer);
@@ -4231,6 +4283,8 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
         t->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, rfid_timer_expired, t);
         t->irq = qdev_get_gpio_in(armv7m, 17);
         rfid_timer_reset(t);
+        t->trace_i2c = g_strcmp0(scribbler_getenv("RFID_I2C_TRACE"), "1") == 0;
+        rfid_i2c_reset(t);
         s->st_skip = false;
     }
     if (e230) {

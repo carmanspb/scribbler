@@ -46,3 +46,31 @@ This verifies standalone firmware execution and version exchange only. NFC
 tag detection, reading, writing, real RFID peripheral mechanics, electrical
 RS-485 behavior, full printer topology, and physical qualification are not
 demonstrated. No proprietary image is distributed here.
+
+## Reader plant and timing
+
+The G21 GPIO model connects PA0 (SCL) and PA1 (SDA) to the existing
+MFRC522/FM175xx-style register-level I2C device at seven-bit address 0x28,
+with **no card in its field**. The stock application sends wire addresses
+0x50/0x51, writes soft reset to register 0x01 and reads 0x20 back. The
+experimental opt-in `SCRIBBLER_RFID_I2C_TRACE=1` records at most 64
+transaction transitions per reset, rather than every GPIO edge.
+
+An independent G21 emulator has its own virtual clock. Incoming socket
+bytes are queued against that clock rather than the unrelated host virtual
+clock while retaining the existing serial transfer delay. This avoids
+holding valid requests indefinitely when the standalone CPU runs behind
+host time; it does not qualify electrical/shared-world bus timing.
+
+The focused GPIO test verifies addressing, reset, and empty-field REQA
+timeout without loading stock firmware:
+
+```sh
+python3 tools/k2-rfid/test_reader.py \
+  --qemu /path/to/qemu-system-arm --output ./g21-reader-test
+python3 tools/k2-rfid/test_timer5.py \
+  --qemu /path/to/qemu-system-arm --output ./g21-timer-test
+```
+
+Use `--startup-seconds 90 --window-seconds 3` on the firmware probe to
+reproduce the delayed identity request used by the integration helper.
